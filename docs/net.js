@@ -1,0 +1,408 @@
+﻿"use strict";
+// TRD online: salas de hasta 4 jugadores (cooperativo o versus) con PeerJS (WebRTC).
+// El anfitrion ejecuta toda la partida; los clientes envian su posicion / apuntado / ataque y reciben el estado ~20 veces por segundo.
+// Usa las variables globales de game.js (state, fighters, player, enemies, ...).
+const Net = (() => {
+  const PREFIX = "trdwar-";                 // id de sala en el servidor de PeerJS = PREFIX + codigo
+  const COLORS = ["#ffe27a", "#7ad0ff", "#ff8a8a", "#9cff9c"];
+  const SNAP_DT = 0.05, INPUT_DT = 1 / 30;
+  const SFX_EVENTS = ["rifle", "enemyGun", "shotgun", "hit", "die", "hurt", "boom", "swing", "clang", "reload", "whiz"];
+
+  let peer = null, hostConn = null, code = "", typed = "", status = "", notice = "";
+  let slots = [null, null, null, null];     // anfitrion: { id, c, conn }
+  let lobbyView = { mode: "coop", slots: [] };   // lo que se ve en el lobby (en el anfitrion y en los clientes)
+  let mode = "coop", mySel = "sergiy", myId = 0, joinTimer = null;
+  let snapT = 0, inputT = 0, overSent = false;
+
+  const nameOf = id => "P" + (id + 1);
+  const randCode = () => { const L = "ABCDEFGHJKLMNPQRSTUVWXYZ"; let s = ""; for (let i = 0; i < 4; i++) s += L[Math.floor(Math.random() * L.length)]; return s; };
+  const send = (c, m) => { try { if (c && c.open) c.send(m); } catch (e) {} };
+  const sendAll = m => { for (const s of slots) if (s && s.conn) send(s.conn, m); };
+
+  // ---------- abrir / cerrar ----------
+  function open() { cleanup(); state = "online"; status = ""; typed = ""; notice = ""; }
+  function cleanup() {
+    clearTimeout(joinTimer);
+    try { if (hostConn) hostConn.close(); } catch (e) {}
+    for (const s of slots) if (s && s.conn) try { s.conn.close(); } catch (e) {}
+    try { if (peer) peer.destroy(); } catch (e) {}
+    peer = null; hostConn = null; slots = [null, null, null, null]; code = "";
+  }
+  // salir de la sala / partida y volver al menu
+  function leave() {
+    cleanup();
+    online = null; netHost = false; evq = [];
+    if (player) { fighters = [player, p2].filter(Boolean); }
+    overSent = false;
+  }
+  function fail(msg) { cleanup(); online = null; netHost = false; status = msg; state = "online"; }
+  function back() {
+    if (state === "lobby" || (online && state !== "online")) { leave(); state = "online"; status = ""; }
+    else { leave(); state = "menu"; }
+  }
+
+  // ---------- anfitrion ----------
+  function host(m) {
+    cleanup(); mode = m; mySel = selected; status = "Creating room...";
+    let tries = 0;
+    const create = () => {
+      code = randCode();
+      let p;
+      try { p = new Peer(PREFIX + code); } catch (e) { return fail("Online play is not available (PeerJS failed to load)."); }
+      peer = p;
+      p.on("open", () => {
+        status = "";
+        slots = [{ id: 0, c: mySel, conn: null }, null, null, null];
+        online = { role: "host", mode, myId: 0 };
+        state = "lobby"; broadcastLobby();
+      });
+      p.on("connection", onClientConn);
+      p.on("error", err => {
+        if (err.type === "unavailable-id" && tries++ < 6) { try { p.destroy(); } catch (e) {} create(); }
+        else if (state === "online" || state === "lobby") fail("Connection error: " + (err.type || err.message || err));
+      });
+      p.on("disconnected", () => { try { p.reconnect(); } catch (e) {} });
+    };
+    create();
+  }
+  function lobbyMsg() { return { t: "lobby", mode, slots: slots.map(s => s ? { id: s.id, c: s.c } : null) }; }
+  function broadcastLobby() { lobbyView = lobbyMsg(); sendAll(lobbyView); }
+  function onClientConn(conn) {
+    conn.on("open", () => {
+      if (!online || online.role !== "host") return send(conn, { t: "full" }), setTimeout(() => conn.close(), 300);
+      if (state !== "lobby") { send(conn, { t: "started" }); setTimeout(() => conn.close(), 300); return; }
+      const i = slots.findIndex((s, k) => k > 0 && !s);
+      if (i < 0) { send(conn, { t: "full" }); setTimeout(() => conn.close(), 300); return; }
+      slots[i] = { id: i, c: "sergiy", conn };
+      conn.slotId = i;
+      send(conn, { t: "welcome", you: i });
+      broadcastLobby();
+    });
+    conn.on("data", m => hostData(conn, m));
+    conn.on("close", () => dropSlot(conn));
+    conn.on("error", () => dropSlot(conn));
+  }
+  function dropSlot(conn) {
+    const i = conn.slotId;
+    if (i === undefined || !slots[i] || slots[i].conn !== conn) return;
+    slots[i] = null;
+    if (state === "lobby") broadcastLobby();
+    else {   // en plena partida: el jugador desaparece
+      const f = fighters.find(o => o.id === i);
+      if (f) { float(f.x, f.y - 40, nameOf(i) + " left", "#ff9c9c"); fighters = fighters.filter(o => o !== f); }
+    }
+  }
+  function hostData(conn, m) {
+    const i = conn.slotId; if (i === undefined || !m) return;
+    if (m.t === "pick" && state === "lobby" && CHAR_STATS[m.c]) { slots[i].c = m.c; broadcastLobby(); }
+    else if (m.t === "i") { const f = fighters.find(o => o.id === i); if (f) f.inp = m; }
+    else if (m.t === "sp") { const f = fighters.find(o => o.id === i); if (f && !f.dead) special(f); }
+  }
+
+  // empieza la partida (anfitrion)
+  function startMatch() {
+    if (!online || online.role !== "host") return;
+    online = { role: "host", mode, myId: 0 };
+    netHost = true; twoPlayer = false; selected = slots[0].c;
+    reset();
+    player.name = nameOf(0); player.col = COLORS[0];
+    for (const s of slots) if (s && s.id > 0) {
+      const f = makeFighter(WW / 2 + s.id * 40, WH / 2, s.c);
+      f.id = s.id; f.remote = true; f.inp = {}; f.name = nameOf(s.id); f.col = COLORS[s.id]; f.kills = 0; f.deaths = 0;
+      fighters.push(f);
+    }
+    player.kills = 0; player.deaths = 0;
+    if (mode === "versus") for (const f of fighters) respawnRandom(f);   // cada uno en un sitio distinto
+    hookSfx();
+    overSent = false; snapT = 0;
+    sendAll({
+      t: "start", mode, biome: biomeId,
+      items: world.items.map(it => [it.name, it.x, it.y, it.w, it.h, it.kind]),
+      bushes: world.bushes.map(b => [world.items.indexOf(b.it), b.ex, b.ey, b.rx, b.ry]),
+      solids: world.solids,
+      fighters: fighters.map(f => ({ id: f.id, c: f.char, x: Math.round(f.x), y: Math.round(f.y) })),
+    });
+    state = "play"; lockMouse();
+  }
+  let sfxHooked = false;
+  function hookSfx() {
+    if (sfxHooked) return; sfxHooked = true;
+    for (const k of SFX_EVENTS) {
+      const f = Sfx[k]; if (typeof f !== "function") continue;
+      Sfx[k] = function (...a) { if (netHost && evq.length < 90) evq.push(["s", k]); return f.apply(Sfx, a); };
+    }
+  }
+  const r = v => Math.round(v);
+  function snapshot() {
+    const m = {
+      t: "s", pt: Math.floor(playTime), k: kills, sc: score, vt: Math.ceil(vsTime),
+      f: fighters.map(o => ({
+        i: o.id, x: r(o.x), y: r(o.y), a: +o.angle.toFixed(2), hp: Math.ceil(o.hp), mh: o.maxHp, d: o.dead ? 1 : 0, h: o.hurt > 0 ? 1 : 0,
+        mv: o.moving ? 1 : 0, sw: o.swingT > 0 ? +o.swingT.toFixed(2) : 0, c: o.char, wi: o.weaponIdx, am: o.ammo, rl: o.reloadT > 0 ? 1 : 0,
+        cd: +o.cd.toFixed(1), dr: o.drone ? [r(o.drone.x), r(o.drone.y), +o.drone.t.toFixed(1), +o.drone.age.toFixed(1)] : 0,
+        rt: Math.ceil(o.rt || 0), k: o.kills || 0, de: o.deaths || 0,
+      })),
+      e: enemies.map(e => [e.id, r(e.x), r(e.y), e.type, Math.ceil(e.hp), e.maxHp, e.moving === false ? 0 : 1, e.hit > 0 ? 1 : 0, e.tgt ? e.tgt.id : -1]),
+      b: bullets.map(b => [r(b.x), r(b.y), r(b.vx), r(b.vy)]),
+      eb: enemyBullets.map(b => [r(b.x), r(b.y), r(b.vx), r(b.vy)]),
+      p: pickups.map(p => [r(p.x), r(p.y), +p.t.toFixed(1)]),
+      ev: evq,
+    };
+    evq = [];
+    return m;
+  }
+  function hostTick(dt) {
+    snapT += dt;
+    if (snapT >= SNAP_DT) { snapT = 0; sendAll(snapshot()); }
+    else if (evq.length > 120) evq.length = 120;
+    if (state === "over" && !overSent) {
+      overSent = true;
+      sendAll({ t: "over", pt: Math.floor(playTime), k: kills, sc: score, f: fighters.map(o => ({ i: o.id, k: o.kills || 0, de: o.deaths || 0 })) });
+    }
+  }
+
+  // ---------- cliente ----------
+  function join(c) {
+    c = c.toUpperCase();
+    if (c.length !== 4) { status = "Type the 4-letter room code first."; return; }
+    cleanup(); status = "Connecting to room " + c + "...";
+    try { peer = new Peer(); } catch (e) { return fail("Online play is not available (PeerJS failed to load)."); }
+    joinTimer = setTimeout(() => { if (state === "online") fail("Could not connect to room " + c + ". Check the code (or the network)."); }, 12000);
+    peer.on("error", err => fail(err.type === "peer-unavailable" ? "Room " + c + " does not exist." : "Connection error: " + (err.type || err.message || err)));
+    peer.on("open", () => {
+      const conn = peer.connect(PREFIX + c, { reliable: true, serialization: "json" });
+      hostConn = conn;
+      conn.on("open", () => { send(conn, { t: "hello" }); });
+      conn.on("data", clientData);
+      conn.on("close", () => { if (online && online.role === "client" || state === "lobby") { leave(); notice = "The host closed the room."; state = "menu"; } });
+      conn.on("error", () => {});
+    });
+  }
+  function clientData(m) {
+    if (!m) return;
+    if (m.t === "welcome") { clearTimeout(joinTimer); myId = m.you; online = { role: "client", mode: "coop", myId }; mySel = "sergiy"; status = ""; state = "lobby"; }
+    else if (m.t === "full") fail("The room is full.");
+    else if (m.t === "started") fail("That match has already started.");
+    else if (m.t === "lobby") { lobbyView = m; if (online) online.mode = m.mode; }
+    else if (m.t === "start") startClient(m);
+    else if (m.t === "s") applySnap(m);
+    else if (m.t === "over") {
+      for (const a of m.f) { const o = fighters.find(f => f.id === a.i); if (o) { o.kills = a.k; o.deaths = a.de; } }
+      playTime = m.pt; kills = m.k; score = m.sc; state = "over"; mouse.down = false;
+    }
+  }
+  function startClient(m) {
+    online = { role: "client", mode: m.mode, myId };
+    netHost = false; twoPlayer = false; p2 = null;
+    biomeId = m.biome; biome = BIOMES[biomeId];
+    groundCv = biome.gen ? makeGroundCanvas(biome.gen) : grassImg; medkitImg = getImg(biome.med); biomeBanner = 3;
+    world = { items: m.items.map(a => ({ name: a[0], im: getImg(a[0]), x: a[1], y: a[2], w: a[3], h: a[4], kind: a[5] })), solids: m.solids, bushes: [] };
+    world.bushes = m.bushes.map(a => { const b = { it: world.items[a[0]], ex: a[1], ey: a[2], rx: a[3], ry: a[4] }; b.it.bush = b; return b; });
+    bullets = []; enemyBullets = []; enemies = []; particles = []; pickups = []; floaters = [];
+    fighters = m.fighters.map(a => {
+      const f = makeFighter(a.x, a.y, a.c); f.id = a.id; f.name = nameOf(a.id); f.col = COLORS[a.id]; f.kills = 0; f.deaths = 0;
+      f.px = a.x; f.py = a.y; f.pa = 0;
+      if (a.id !== myId) f.remote = true;
+      return f;
+    });
+    player = fighters.find(f => f.id === myId);
+    playTime = 0; kills = 0; score = 0; vsTime = VS_TIME; inputT = 0;
+    updateCamera();
+    state = "play"; lockMouse();
+  }
+  function applySnap(m) {
+    if (!online || online.role !== "client" || !player) return;
+    playTime = m.pt; kills = m.k; score = m.sc; vsTime = m.vt;
+    const ids = new Set();
+    for (const a of m.f) {
+      const o = fighters.find(f => f.id === a.i); if (!o) continue;
+      ids.add(a.i);
+      const wasDead = o.dead;
+      if (o === player && a.hp < o.hp) shake = Math.max(shake, 5);
+      o.hp = a.hp; o.maxHp = a.mh; o.dead = !!a.d; o.hurt = a.h ? 0.2 : 0; o.swingT = a.sw; o.weaponIdx = a.wi; o.ammo = a.am; o.reloadT = a.rl ? 1 : 0;
+      o.cd = a.cd; o.rt = a.rt; o.kills = a.k; o.deaths = a.de; o.speed = (CHAR_STATS[a.c] || CHAR_STATS.sergiy).speed;
+      if (o.char !== a.c) o.char = a.c;
+      o.drone = a.dr ? { x: a.dr[0], y: a.dr[1], t: a.dr[2], age: a.dr[3], rot: (o.drone ? o.drone.rot : 0) + 20 } : null;
+      if (o === player) {
+        if (o.dead || wasDead || Math.hypot(a.x - o.x, a.y - o.y) > 250) { o.x = a.x; o.y = a.y; }   // al reaparecer o si hay mucha diferencia, se acepta la posicion del anfitrion
+      } else { o.px = a.x; o.py = a.y; o.pa = a.a; o.moving = !!a.mv; if (o.dead || wasDead) { o.x = a.x; o.y = a.y; } }
+    }
+    fighters = fighters.filter(f => ids.has(f.id));
+    // enemigos: se conservan por id para suavizar su movimiento
+    const old = new Map(enemies.map(e => [e.id, e]));
+    enemies = m.e.map(a => {
+      let e = old.get(a[0]);
+      if (!e) { e = { id: a[0], x: a[1], y: a[2], type: a[3], r: a[3] === "tank" ? 19 : 13, walk: 0, vis: false }; }
+      e.px = a[1]; e.py = a[2]; e.hp = a[4]; e.maxHp = a[5]; e.moving = !!a[6]; e.hit = a[7] ? 0.1 : 0; e.tgt = fighters.find(f => f.id === a[8]) || null;
+      return e;
+    });
+    bullets = m.b.map(a => ({ x: a[0], y: a[1], vx: a[2], vy: a[3], color: "#ffd24a" }));
+    enemyBullets = m.eb.map(a => ({ x: a[0], y: a[1], vx: a[2], vy: a[3] }));
+    pickups = m.p.map(a => ({ x: a[0], y: a[1], t: a[2] }));
+    for (const ev of m.ev) {   // efectos (particulas, textos, sonidos) que ocurrieron en el anfitrion
+      if (ev[0] === "p") puff(ev[1], ev[2], ev[3], ev[4]);
+      else if (ev[0] === "f") float(ev[1], ev[2], ev[3], ev[4]);
+      else if (ev[0] === "s" && Sfx[ev[1]]) Sfx[ev[1]]();
+    }
+  }
+  // un fotograma del cliente: mueve a mi personaje, envia mi estado y suaviza lo que llega del anfitrion
+  function clientUpdate(dt) {
+    const me = player;
+    let dx = 0, dy = 0;
+    if (!me.dead) {
+      if (keys[b1.left] || keys["arrowleft"]) dx--;
+      if (keys[b1.right] || keys["arrowright"]) dx++;
+      if (keys[b1.up] || keys["arrowup"]) dy--;
+      if (keys[b1.down] || keys["arrowdown"]) dy++;
+      moveFighter(me, dx, dy, dt, false, true);
+      updateCamera();
+      me.angle = Math.atan2(mouse.y + cam.y - (me.y - 9), mouse.x + cam.x - me.x);
+    } else { me.moving = false; updateCamera(); }
+    inputT += dt;
+    if (inputT >= INPUT_DT) {
+      inputT = 0;
+      send(hostConn, { t: "i", x: r(me.x), y: r(me.y), a: +me.angle.toFixed(3), dx, dy, mv: me.moving ? 1 : 0, f: mouse.down && !me.dead ? 1 : 0, r: keys[b1.reload] ? 1 : 0 });
+    }
+    const k = Math.min(1, dt * 14);
+    for (const o of fighters) {
+      if (o === me) { o.bush = bushAt(o); o.hidden = !!o.bush; continue; }
+      if (o.px !== undefined) { o.x += (o.px - o.x) * k; o.y += (o.py - o.y) * k; o.angle = o.pa; }
+      if (o.moving) o.walk += dt * 12;
+      o.bush = bushAt(o); o.hidden = !!o.bush;
+    }
+    for (const e of enemies) {
+      e.x += (e.px - e.x) * k; e.y += (e.py - e.y) * k;
+      if (e.moving) e.walk += dt * (e.type === "runner" ? 14 : 7);
+      e.hit = Math.max(0, e.hit - dt);
+    }
+    for (const b of bullets) { b.x += b.vx * dt; b.y += b.vy * dt; }
+    for (const b of enemyBullets) { b.x += b.vx * dt; b.y += b.vy * dt; }
+    for (const p of pickups) p.t -= dt;
+    biomeBanner = Math.max(0, biomeBanner - dt);
+    Sfx.tick(dt);
+    updateFx(dt);
+    computeVis();
+  }
+  // habilidad (dron / medkit)
+  function ability() {
+    if (!online) return;
+    if (online.role === "host") special(player); else send(hostConn, { t: "sp" });
+  }
+
+  // ---------- pantallas ----------
+  const BTN = {
+    hostCoop: { label: "Host room Â· Co-op", x: 330, y: 140, w: 300, h: 54 },
+    hostVs: { label: "Host room Â· Versus", x: 330, y: 204, w: 300, h: 54 },
+    join: { label: "Join", x: 640, y: 330, w: 120, h: 50 },
+    back: { label: "Back", x: 330, y: 500, w: 300, h: 54 },
+    leave: { label: "Leave", x: 20, y: 18, w: 120, h: 36 },
+  };
+  const START_BTN = { label: "START", x: 330, y: 545, w: 300, h: 50 };
+  const CODE_BOX = { x: 330, y: 330, w: 300, h: 50 };
+  function bg() {
+    ctx.fillStyle = "#0a1208"; ctx.fillRect(0, 0, W, H);
+    if (menuBg.complete && menuBg.naturalWidth) {
+      const s = Math.max(W / menuBg.naturalWidth, H / menuBg.naturalHeight), w = menuBg.naturalWidth * s, h = menuBg.naturalHeight * s;
+      ctx.drawImage(menuBg, (W - w) / 2, (H - h) / 2, w, h);
+    }
+    ctx.fillStyle = "#000000b0"; ctx.fillRect(0, 0, W, H);
+  }
+  function text(t, x, y, font, color, align = "center") {
+    ctx.textAlign = align; ctx.textBaseline = "middle"; ctx.font = font; ctx.fillStyle = color; ctx.fillText(t, x, y);
+  }
+  function drawOnline() {
+    bg();
+    text("ONLINE", W / 2, 70, "bold 54px Impact, sans-serif", "#3ddc55");
+    drawButton(BTN.hostCoop, 22); drawButton(BTN.hostVs, 22);
+    text("up to 4 players Â· co-op vs the Z soldiers, or versus (free-for-all)", W / 2, 284, "14px sans-serif", "#bbb");
+    text("â€” or join a friend's room â€”", W / 2, 312, "bold 16px sans-serif", "#ffe27a");
+    ctx.fillStyle = "#1b2a1b"; rr(CODE_BOX.x, CODE_BOX.y, CODE_BOX.w, CODE_BOX.h, 10); ctx.fill();
+    ctx.strokeStyle = "#ffe27a"; ctx.lineWidth = 3; rr(CODE_BOX.x, CODE_BOX.y, CODE_BOX.w, CODE_BOX.h, 10); ctx.stroke();
+    const caret = Math.floor(performance.now() / 500) % 2 && typed.length < 4 ? "_" : "";
+    text(typed ? typed + caret : "ROOM CODE" + (caret ? "" : ""), CODE_BOX.x + CODE_BOX.w / 2, CODE_BOX.y + CODE_BOX.h / 2, "bold 28px monospace", typed ? "#fff" : "#6a7a6a");
+    drawButton(BTN.join, 22);
+    if (status) text(status, W / 2, 430, "bold 16px sans-serif", /^(Creating|Connecting)/.test(status) ? "#ffe27a" : "#ff9c9c");
+    text("The room code travels through the free PeerJS server; the game itself goes directly between players.", W / 2, 470, "12px sans-serif", "#778");
+    drawButton(BTN.back, 22);
+  }
+  function drawLobby() {
+    bg();
+    const isHost = online && online.role === "host";
+    drawButton(BTN.leave, 16);
+    text("ROOM " + (isHost ? code : "(connected)"), W / 2, 40, "bold 40px Impact, sans-serif", "#3ddc55");
+    text((lobbyView.mode === "versus" ? "VERSUS Â· free-for-all, 3 min, most kills wins" : "CO-OP Â· survive together against the Z soldiers") + (isHost ? "  Â·  give the code to your friends" : ""), W / 2, 82, "bold 15px sans-serif", "#ffe27a");
+    for (let i = 0; i < 4; i++) {
+      const s = lobbyView.slots[i], x = 25 + i * 235, y = 110, w = 220, h = 70;
+      ctx.fillStyle = s ? "#1f3a1f" : "#141c14"; rr(x, y, w, h, 12); ctx.fill();
+      ctx.strokeStyle = s ? COLORS[i] : "#2a3a2a"; ctx.lineWidth = 3; rr(x, y, w, h, 12); ctx.stroke();
+      if (s) {
+        text(nameOf(i) + (i === myId ? " (you)" : "") + (i === 0 ? " Â· host" : ""), x + 14, y + 24, "bold 18px sans-serif", COLORS[i], "left");
+        text(CHAR_NAMES[s.c] || s.c, x + 14, y + 50, "15px sans-serif", "#ddd", "left");
+      } else text("waiting for player...", x + w / 2, y + h / 2, "14px sans-serif", "#556");
+    }
+    text("Pick your soldier", 25, 214, "bold 16px sans-serif", "#cfd8c4", "left");
+    layoutCards(false);
+    CARDS.forEach(c => { c.y = 232; c.h = 270; });
+    drawCardSet(CARDS, mySel);
+    if (isHost) drawButton(START_BTN, 26);
+    else text("Waiting for the host to start...", W / 2, 570, "bold 22px sans-serif", "#ffe27a");
+  }
+  function drawScreen() { if (state === "online") drawOnline(); else drawLobby(); }
+
+  function click() {
+    if (state === "online") {
+      if (inRect(BTN.hostCoop)) host("coop");
+      else if (inRect(BTN.hostVs)) host("versus");
+      else if (inRect(BTN.join)) join(typed);
+      else if (inRect(BTN.back)) back();
+    } else if (state === "lobby") {
+      if (inRect(BTN.leave)) { back(); return; }
+      const c = CARDS.find(inRect);
+      if (c) {
+        mySel = c.id;
+        if (online.role === "host") { slots[0].c = c.id; broadcastLobby(); } else send(hostConn, { t: "pick", c: c.id });
+      }
+      if (online.role === "host" && inRect(START_BTN)) startMatch();
+    }
+  }
+  function key(ev) {
+    if (ev.key === "Enter") { join(typed); return true; }
+    if (ev.key === "Backspace") { typed = typed.slice(0, -1); return true; }
+    if (/^[a-zA-Z]$/.test(ev.key) && typed.length < 4) { typed += ev.key.toUpperCase(); return true; }
+    return false;
+  }
+
+  // ---------- HUD y resultados ----------
+  function drawHUD() {
+    ctx.textBaseline = "top";
+    if (online.mode === "versus") {
+      const t = Math.max(0, Math.ceil(vsTime));
+      text(Math.floor(t / 60) + ":" + String(t % 60).padStart(2, "0"), W / 2, 22, "bold 28px sans-serif", t <= 15 ? "#ff7a7a" : "#fff");
+      const rows = fighters.slice().sort((a, b) => (b.kills || 0) - (a.kills || 0));
+      rows.forEach((o, i) => text(o.name + (o === player ? " (you)" : "") + "  " + (o.kills || 0) + " kills", W - 12, 20 + i * 18, "bold 14px sans-serif", o.col || "#fff", "right"));
+    } else {
+      fighters.filter(o => o !== player).forEach((o, i) => {
+        const x = W - 190, y = 12 + i * 30;
+        ctx.fillStyle = "#000a"; ctx.fillRect(x - 2, y, 182, 24);
+        ctx.fillStyle = o.col || "#7ad0ff"; ctx.fillRect(x, y + 2, 178 * Math.max(0, o.hp) / o.maxHp, 20);
+        text(o.name + " " + (CHAR_NAMES[o.char] || "") + (o.dead ? " Â· DOWN " + Math.ceil(o.rt || 0) + "s" : ""), x + 4, y + 13, "bold 12px sans-serif", "#000", "left");
+      });
+    }
+    ctx.textAlign = "left";
+  }
+  function drawOver() {
+    ctx.fillStyle = "#000c"; ctx.fillRect(0, 0, W, H);
+    const vs = online.mode === "versus";
+    const rows = fighters.slice().sort((a, b) => (b.kills || 0) - (a.kills || 0));
+    text(vs ? "TIME'S UP" : "GAME OVER", W / 2, 90, "bold 60px sans-serif", vs ? "#ffe27a" : "#ff5a5a");
+    if (vs && rows.length) text("Winner: " + rows[0].name + " (" + CHAR_NAMES[rows[0].char] + ")", W / 2, 150, "bold 28px sans-serif", rows[0].col || "#fff");
+    else text("Time " + Math.floor(playTime / 60) + ":" + String(Math.floor(playTime % 60)).padStart(2, "0") + " Â· Kills " + kills + " Â· Score " + score, W / 2, 150, "bold 26px sans-serif", "#fff");
+    rows.forEach((o, i) => text(o.name + (o === player ? " (you)" : "") + " Â· " + (CHAR_NAMES[o.char] || "") + (vs ? "  Â·  " + (o.kills || 0) + " kills / " + (o.deaths || 0) + " deaths" : ""), W / 2, 230 + i * 38, "bold 22px sans-serif", o.col || "#fff"));
+    text("Click to go back to the menu", W / 2, 470, "bold 24px sans-serif", "#ffe27a");
+  }
+  function drawNotice() { if (notice) text(notice, W / 2, H - 40, "bold 16px sans-serif", "#ff9c9c"); }
+  function clearNotice() { notice = ""; }
+
+  return { open, leave, back, click, key, drawScreen, drawHUD, drawOver, drawNotice, clearNotice, hostTick, clientUpdate, ability };
+})();
+
