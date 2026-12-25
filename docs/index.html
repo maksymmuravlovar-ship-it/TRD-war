@@ -11,10 +11,38 @@
   html, body { margin: 0; height: 100%; background: #111; overflow: hidden; }
   body { display: flex; align-items: center; justify-content: center; }
   canvas { background: #2d3b24; cursor: crosshair; image-rendering: pixelated; }
+  #installBtn { position: fixed; top: 10px; right: 10px; z-index: 10; display: none; padding: 8px 14px; font: bold 14px sans-serif;
+    color: #fff; background: #2e7d32; border: 2px solid #fff; border-radius: 8px; cursor: pointer; opacity: .92; }
+  #installBtn:hover { opacity: 1; background: #388e3c; }
+  #installHelp { position: fixed; inset: 0; z-index: 11; display: none; align-items: center; justify-content: center; background: rgba(0,0,0,.75); }
+  #installHelp div { max-width: 340px; padding: 20px; background: #222; color: #eee; font: 15px/1.5 sans-serif; border: 2px solid #fff; border-radius: 10px; text-align: center; }
+  #installHelp button { margin-top: 12px; padding: 6px 16px; font: bold 14px sans-serif; cursor: pointer; }
 </style>
 </head>
 <body>
 <canvas id="game" width="960" height="600"></canvas>
+<button id="installBtn">⬇ Instalar juego</button>
+<div id="installHelp"><div><p id="installHelpText"></p><button id="installHelpClose">OK</button></div></div>
+<script>
+// Boton "Instalar juego": solo en la version web (no en la app Electron ni si ya esta instalado)
+(function () {
+  const btn = document.getElementById("installBtn"), help = document.getElementById("installHelp"), txt = document.getElementById("installHelpText");
+  const standalone = matchMedia("(display-mode: standalone)").matches || matchMedia("(display-mode: fullscreen)").matches || navigator.standalone;
+  if (!location.protocol.startsWith("http") || /Electron/i.test(navigator.userAgent) || standalone) return;
+  let deferred = null;
+  const ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
+  window.addEventListener("beforeinstallprompt", e => { e.preventDefault(); deferred = e; btn.style.display = "block"; });
+  window.addEventListener("appinstalled", () => { deferred = null; btn.style.display = "none"; });
+  if (ios) btn.style.display = "block";   // iOS no tiene el aviso automatico: mostramos instrucciones
+  btn.onclick = async () => {
+    if (deferred) { deferred.prompt(); await deferred.userChoice; deferred = null; btn.style.display = "none"; return; }
+    txt.textContent = ios ? "En Safari pulsa el boton Compartir y luego «Anadir a pantalla de inicio»."
+                          : "Usa el menu de tu navegador (⋮ o el icono de instalar en la barra de direcciones) y elige «Instalar TRD».";
+    help.style.display = "flex";
+  };
+  document.getElementById("installHelpClose").onclick = () => { help.style.display = "none"; };
+})();
+</script>
 <script src="lib/peerjs.min.js"></script>
 <script src="game.js"></script>
 <script src="net.js"></script>
