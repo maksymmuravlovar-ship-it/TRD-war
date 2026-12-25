@@ -104,7 +104,7 @@ const Net = (() => {
   function startMatch() {
     if (!online || online.role !== "host") return;
     online = { role: "host", mode, myId: 0 };
-    netHost = true; twoPlayer = false; selected = slots[0].c; mission = "free";   // online no tiene misiones
+    netHost = true; twoPlayer = false; selected = slots[0].c; mission = mode === "m1" ? "m1" : "free";   // la sala puede ser de la Mision 1
     reset();
     player.name = nameOf(0); player.col = COLORS[0];
     for (const s of slots) if (s && s.id > 0) {
@@ -168,7 +168,7 @@ const Net = (() => {
     else if (evq.length > 120) evq.length = 120;
     if (state === "over" && !overSent) {
       overSent = true;
-      sendAll({ t: "over", pt: Math.floor(playTime), k: kills, sc: score, f: fighters.map(o => ({ i: o.id, k: o.kills || 0, de: o.deaths || 0 })) });
+      sendAll({ t: "over", w: missionWon ? 1 : 0, pt: Math.floor(playTime), k: kills, sc: score, f: fighters.map(o => ({ i: o.id, k: o.kills || 0, de: o.deaths || 0 })) });
     }
   }
 
@@ -199,12 +199,12 @@ const Net = (() => {
     else if (m.t === "s") applySnap(m);
     else if (m.t === "over") {
       for (const a of m.f) { const o = fighters.find(f => f.id === a.i); if (o) { o.kills = a.k; o.deaths = a.de; } }
-      playTime = m.pt; kills = m.k; score = m.sc; state = "over"; mouse.down = false;
+      playTime = m.pt; kills = m.k; score = m.sc; missionWon = !!m.w; state = "over"; mouse.down = false;
     }
   }
   function startClient(m) {
     online = { role: "client", mode: m.mode, myId };
-    netHost = false; twoPlayer = false; p2 = null;
+    netHost = false; twoPlayer = false; p2 = null; mission = m.mode === "m1" ? "m1" : "free"; missionWon = false;
     biomeId = m.biome; biome = BIOMES[biomeId];
     groundCv = biome.gen ? makeGroundCanvas(biome.gen) : grassImg; medkitImg = getImg(biome.med); biomeBanner = 3;
     world = { items: m.items.map(a => ({ name: a[0], im: getImg(a[0]), x: a[1], y: a[2], w: a[3], h: a[4], kind: a[5] })), solids: m.solids, bushes: [] };
@@ -303,14 +303,15 @@ const Net = (() => {
 
   // ---------- pantallas ----------
   const BTN = {
-    hostCoop: { label: "Host room Â· Co-op", x: 330, y: 140, w: 300, h: 54 },
-    hostVs: { label: "Host room Â· Versus", x: 330, y: 204, w: 300, h: 54 },
-    join: { label: "Join", x: 640, y: 330, w: 120, h: 50 },
+    hostCoop: { label: "Host room · Co-op", x: 330, y: 108, w: 300, h: 54 },
+    hostM1: { label: "Host room · Mission 1", x: 330, y: 170, w: 300, h: 54 },
+    hostVs: { label: "Host room · Versus", x: 330, y: 232, w: 300, h: 54 },
+    join: { label: "Join", x: 640, y: 346, w: 120, h: 50 },
     back: { label: "Back", x: 330, y: 500, w: 300, h: 54 },
     leave: { label: "Leave", x: 20, y: 18, w: 120, h: 36 },
   };
   const START_BTN = { label: "START", x: 330, y: 545, w: 300, h: 50 };
-  const CODE_BOX = { x: 330, y: 330, w: 300, h: 50 };
+  const CODE_BOX = { x: 330, y: 346, w: 300, h: 50 };
   function bg() {
     ctx.fillStyle = "#0a1208"; ctx.fillRect(-OFFX, 0, RW, H);
     if (menuBg.complete && menuBg.naturalWidth) {
@@ -325,9 +326,9 @@ const Net = (() => {
   function drawOnline() {
     bg();
     text("ONLINE", W / 2, 70, "bold 54px Impact, sans-serif", "#3ddc55");
-    drawButton(BTN.hostCoop, 22); drawButton(BTN.hostVs, 22);
-    text("up to 4 players Â· co-op vs the Z soldiers, or versus (free-for-all)", W / 2, 284, "14px sans-serif", "#bbb");
-    text("â€” or join a friend's room â€”", W / 2, 312, "bold 16px sans-serif", "#ffe27a");
+    drawButton(BTN.hostCoop, 22); drawButton(BTN.hostM1, 22); drawButton(BTN.hostVs, 22);
+    text("up to 4 players · co-op, Mission 1 (forest, 50 kills + 5 min), or versus", W / 2, 304, "14px sans-serif", "#bbb");
+    text("— or join a friend's room —", W / 2, 328, "bold 16px sans-serif", "#ffe27a");
     ctx.fillStyle = "#1b2a1b"; rr(CODE_BOX.x, CODE_BOX.y, CODE_BOX.w, CODE_BOX.h, 10); ctx.fill();
     ctx.strokeStyle = "#ffe27a"; ctx.lineWidth = 3; rr(CODE_BOX.x, CODE_BOX.y, CODE_BOX.w, CODE_BOX.h, 10); ctx.stroke();
     const caret = Math.floor(performance.now() / 500) % 2 && typed.length < 4 ? "_" : "";
@@ -342,13 +343,13 @@ const Net = (() => {
     const isHost = online && online.role === "host";
     drawButton(BTN.leave, 16);
     text("ROOM " + (isHost ? code : "(connected)"), W / 2, 40, "bold 40px Impact, sans-serif", "#3ddc55");
-    text((lobbyView.mode === "versus" ? "VERSUS Â· free-for-all, 3 min, most kills wins" : "CO-OP Â· survive together against the Z soldiers") + (isHost ? "  Â·  give the code to your friends" : ""), W / 2, 82, "bold 15px sans-serif", "#ffe27a");
+    text((lobbyView.mode === "versus" ? "VERSUS · free-for-all, 3 min, most kills wins" : lobbyView.mode === "m1" ? "MISSION 1 · forest: kill 50 Russians and survive 5 minutes, together" : "CO-OP · survive together against the Z soldiers") + (isHost ? "  ·  give the code to your friends" : ""), W / 2, 82, "bold 15px sans-serif", "#ffe27a");
     for (let i = 0; i < 4; i++) {
       const s = lobbyView.slots[i], x = 25 + i * 235, y = 110, w = 220, h = 70;
       ctx.fillStyle = s ? "#1f3a1f" : "#141c14"; rr(x, y, w, h, 12); ctx.fill();
       ctx.strokeStyle = s ? COLORS[i] : "#2a3a2a"; ctx.lineWidth = 3; rr(x, y, w, h, 12); ctx.stroke();
       if (s) {
-        text(nameOf(i) + (i === myId ? " (you)" : "") + (i === 0 ? " Â· host" : ""), x + 14, y + 24, "bold 18px sans-serif", COLORS[i], "left");
+        text(nameOf(i) + (i === myId ? " (you)" : "") + (i === 0 ? " · host" : ""), x + 14, y + 24, "bold 18px sans-serif", COLORS[i], "left");
         text(CHAR_NAMES[s.c] || s.c, x + 14, y + 50, "15px sans-serif", "#ddd", "left");
       } else text("waiting for player...", x + w / 2, y + h / 2, "14px sans-serif", "#556");
     }
@@ -364,6 +365,7 @@ const Net = (() => {
   function click() {
     if (state === "online") {
       if (inRect(BTN.hostCoop)) host("coop");
+      else if (inRect(BTN.hostM1)) host("m1");
       else if (inRect(BTN.hostVs)) host("versus");
       else if (inRect(BTN.join)) join(typed);
       else if (inRect(BTN.back)) back();
@@ -397,7 +399,7 @@ const Net = (() => {
         const x = W - 190, y = 12 + i * 30;
         ctx.fillStyle = "#000a"; ctx.fillRect(x - 2, y, 182, 24);
         ctx.fillStyle = o.col || "#7ad0ff"; ctx.fillRect(x, y + 2, 178 * Math.max(0, o.hp) / o.maxHp, 20);
-        text(o.name + " " + (CHAR_NAMES[o.char] || "") + (o.dead ? " Â· DOWN " + Math.ceil(o.rt || 0) + "s" : ""), x + 4, y + 13, "bold 12px sans-serif", "#000", "left");
+        text(o.name + " " + (CHAR_NAMES[o.char] || "") + (o.dead ? " · DOWN " + Math.ceil(o.rt || 0) + "s" : ""), x + 4, y + 13, "bold 12px sans-serif", "#000", "left");
       });
     }
     ctx.textAlign = "left";
@@ -406,10 +408,11 @@ const Net = (() => {
     ctx.fillStyle = "#000c"; ctx.fillRect(-OFFX, 0, RW, H);
     const vs = online.mode === "versus";
     const rows = fighters.slice().sort((a, b) => (b.kills || 0) - (a.kills || 0));
-    text(vs ? "TIME'S UP" : "GAME OVER", W / 2, 90, "bold 60px sans-serif", vs ? "#ffe27a" : "#ff5a5a");
+    if (online.mode === "m1") text(missionWon ? "MISSION COMPLETE!" : "MISSION FAILED", W / 2, 90, "bold 60px sans-serif", missionWon ? "#3ddc55" : "#ff5a5a");
+    else text(vs ? "TIME'S UP" : "GAME OVER", W / 2, 90, "bold 60px sans-serif", vs ? "#ffe27a" : "#ff5a5a");
     if (vs && rows.length) text("Winner: " + rows[0].name + " (" + CHAR_NAMES[rows[0].char] + ")", W / 2, 150, "bold 28px sans-serif", rows[0].col || "#fff");
-    else text("Time " + Math.floor(playTime / 60) + ":" + String(Math.floor(playTime % 60)).padStart(2, "0") + " Â· Kills " + kills + " Â· Score " + score, W / 2, 150, "bold 26px sans-serif", "#fff");
-    rows.forEach((o, i) => text(o.name + (o === player ? " (you)" : "") + " Â· " + (CHAR_NAMES[o.char] || "") + (vs ? "  Â·  " + (o.kills || 0) + " kills / " + (o.deaths || 0) + " deaths" : ""), W / 2, 230 + i * 38, "bold 22px sans-serif", o.col || "#fff"));
+    else text("Time " + Math.floor(playTime / 60) + ":" + String(Math.floor(playTime % 60)).padStart(2, "0") + " · Kills " + kills + " · Score " + score, W / 2, 150, "bold 26px sans-serif", "#fff");
+    rows.forEach((o, i) => text(o.name + (o === player ? " (you)" : "") + " · " + (CHAR_NAMES[o.char] || "") + (vs ? "  ·  " + (o.kills || 0) + " kills / " + (o.deaths || 0) + " deaths" : ""), W / 2, 230 + i * 38, "bold 22px sans-serif", o.col || "#fff"));
     text("Click to go back to the menu", W / 2, 470, "bold 24px sans-serif", "#ffe27a");
   }
   function drawNotice() { if (notice) text(notice, W / 2, H - 40, "bold 16px sans-serif", "#ff9c9c"); }

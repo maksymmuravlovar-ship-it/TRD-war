@@ -781,7 +781,7 @@ function update(dt) {
   playTime += dt;
   wave = 1 + Math.floor(playTime / 30);
   for (const f of fighters) if (f.char === "medic" && !f.dead && f.cd <= 0 && invAdd(f, "medkit")) { f.cd = MEDKIT_CD; float(f.x, f.y - 45, "+1 Medkit", "#ff8080"); }   // el medico fabrica un botiquin cada 15 s
-  if (mission === "m1" && !online && !missionWon && kills >= M1_KILLS && playTime >= M1_TIME) { missionWon = true; best = Math.max(best, score); state = "over"; return; }   // mision cumplida
+  if (mission === "m1" && !missionWon && kills >= M1_KILLS && playTime >= M1_TIME) { missionWon = true; best = Math.max(best, score); state = "over"; return; }   // mision cumplida
   if (isVersus()) {   // versus: sin enemigos, con cuenta atras
     vsTime -= dt;
     if (vsTime <= 0) { vsTime = 0; state = "over"; return; }
@@ -1338,7 +1338,7 @@ function drawHUD() {
     ctx.font = "bold 40px Impact, sans-serif"; ctx.fillStyle = "#000"; ctx.fillText(biome.name, W / 2 + 2, 92);
     ctx.fillStyle = "#ffe27a"; ctx.fillText(biome.name, W / 2, 90); ctx.globalAlpha = 1;
   }
-  if (mission === "m1" && !online) {   // objetivos de la mision
+  if (mission === "m1") {   // objetivos de la mision
     const okK = kills >= M1_KILLS, okT = playTime >= M1_TIME;
     ctx.textAlign = "center"; ctx.textBaseline = "top";
     ctx.fillStyle = "#000a"; ctx.fillRect(W / 2 - 190, 8, 380, 46);
