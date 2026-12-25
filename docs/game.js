@@ -1336,7 +1336,7 @@ const BUTTONS = [
 const SETTINGS_BTN = { label: "Settings", x: 800, y: 52, w: 140, h: 40 };   // boton en el menu principal
 const MODE1_BTN = { label: "1 Player", x: 20, y: 52, w: 130, h: 40 };    // botones de modo: 1 jugador / 2 jugadores
 const MODE2_BTN = { label: "2 Players", x: 160, y: 52, w: 140, h: 40 };
-const ONLINE_BTN = { label: "Online", x: 310, y: 52, w: 120, h: 40 };
+const ONLINE_BTN = { label: "Online", x: 20, y: 100, w: 280, h: 40 };   // debajo de 1P / 2P (asi no tapa el titulo)
 function drawModeBtn(b, on) {
   const hover = inRect(b);
   ctx.fillStyle = on ? "#5a4a12" : hover ? "#2c4a2c" : "#1b2a1b"; rr(b.x, b.y, b.w, b.h, 12); ctx.fill();
