@@ -32,6 +32,10 @@ const mouse = { x: W / 2, y: H / 2, down: false };
 let state = "menu"; // menu | play | over
 let player, bullets, enemyBullets, enemies, particles, pickups, floaters;
 let wave, playTime, kills, score, spawnTimer, best = 0;
+// Misiones: "m1" = Mision 1 (bosque, matar 50 y sobrevivir 5 min), "free" = partida normal (mapa al azar)
+let mission = "free", missionWon = false;
+const M1_KILLS = 50, M1_TIME = 300;
+const fmtTime = t => Math.floor(t / 60) + ":" + String(Math.floor(t % 60)).padStart(2, "0");
 let shake = 0;
 
 let selected = "sergiy";   // personaje elegido: "sergiy" | "lopata" | "knife"
@@ -317,8 +321,9 @@ function makeGroundCanvas(g) {
 // Sortea el bioma de la partida (distinto al anterior si se puede)
 let lastBiome = null;
 function pickBiome() {
-  const ids = Object.keys(BIOMES).filter(k => k !== lastBiome);
-  biomeId = lastBiome = ids[Math.floor(Math.random() * ids.length)];
+  const ids = mission === "m1" ? ["forest"] : Object.keys(BIOMES).filter(k => k !== lastBiome);
+  biomeId = ids[Math.floor(Math.random() * ids.length)];
+  if (mission !== "m1") lastBiome = biomeId;
   biome = BIOMES[biomeId];
   groundCv = biome.gen ? makeGroundCanvas(biome.gen) : grassImg;
   medkitImg = getImg(biome.med);
@@ -497,7 +502,7 @@ function reset() {
   vsTime = VS_TIME; evq = [];
   bullets = []; enemyBullets = []; enemies = []; particles = []; pickups = []; floaters = [];
   buildWorld();
-  wave = 1; playTime = 0; kills = 0; score = 0;
+  wave = 1; playTime = 0; kills = 0; score = 0; missionWon = false;
   spawnTimer = 1.5;
   updateCamera();
 }
@@ -731,6 +736,7 @@ function update(dt) {
   // sube con el tiempo de juego: mejores tipos de enemigo y mas a la vez.
   playTime += dt;
   wave = 1 + Math.floor(playTime / 30);
+  if (mission === "m1" && !online && !missionWon && kills >= M1_KILLS && playTime >= M1_TIME) { missionWon = true; best = Math.max(best, score); state = "over"; return; }   // mision cumplida
   if (isVersus()) {   // versus: sin enemigos, con cuenta atras
     vsTime -= dt;
     if (vsTime <= 0) { vsTime = 0; state = "over"; return; }
@@ -1272,6 +1278,15 @@ function drawHUD() {
     ctx.font = "bold 40px Impact, sans-serif"; ctx.fillStyle = "#000"; ctx.fillText(biome.name, W / 2 + 2, 92);
     ctx.fillStyle = "#ffe27a"; ctx.fillText(biome.name, W / 2, 90); ctx.globalAlpha = 1;
   }
+  if (mission === "m1" && !online) {   // objetivos de la mision
+    const okK = kills >= M1_KILLS, okT = playTime >= M1_TIME;
+    ctx.textAlign = "center"; ctx.textBaseline = "top";
+    ctx.fillStyle = "#000a"; ctx.fillRect(W / 2 - 190, 8, 380, 46);
+    ctx.font = "bold 12px sans-serif"; ctx.fillStyle = "#ffe27a"; ctx.fillText("MISSION 1 · FOREST AMBUSH", W / 2, 11);
+    ctx.font = "bold 15px sans-serif";
+    ctx.fillStyle = okK ? "#7dff8a" : "#fff"; ctx.fillText((okK ? "✔ " : "") + "Kills " + Math.min(kills, M1_KILLS) + " / " + M1_KILLS, W / 2 - 85, 30);
+    ctx.fillStyle = okT ? "#7dff8a" : "#fff"; ctx.fillText((okT ? "✔ " : "") + "Survive " + fmtTime(Math.min(playTime, M1_TIME)) + " / " + fmtTime(M1_TIME), W / 2 + 80, 30);
+  }
   ctx.textBaseline = "top"; ctx.textAlign = "left";
   ctx.fillStyle = "#000a"; ctx.fillRect(10, 10, 210, 20);
   ctx.fillStyle = "#d33"; ctx.fillRect(12, 12, 206 * Math.max(0, player.hp) / player.maxHp, 16);
@@ -1633,6 +1648,39 @@ function drawCrosshair() {
   ctx.stroke();
 }
 
+// ---------- Seleccion de mision ----------
+const MISSION_CARDS = [
+  { id: "m1", x: 60, y: 140, w: 400, h: 320, title: "MISSION 1", sub: "Forest Ambush", col: "#3ddc55",
+    lines: ["Map: the Forest", "Kill " + M1_KILLS + " Russians", "Survive " + (M1_TIME / 60) + " minutes", "Do both to win"] },
+  { id: "free", x: 500, y: 140, w: 400, h: 320, title: "FREE PLAY", sub: "Normal mode", col: "#ffe27a",
+    lines: ["Random map", "Kill as many enemies as you can", "Survive as long as you can", "No time limit"] },
+];
+const MISSION_BACK = { label: "Back", x: 20, y: 18, w: 120, h: 36 };
+function drawMissionScreen() {
+  if (menuBg.complete && menuBg.naturalWidth) {
+    const s = Math.max(RW / menuBg.naturalWidth, H / menuBg.naturalHeight), w = menuBg.naturalWidth * s, h = menuBg.naturalHeight * s;
+    ctx.fillStyle = "#000"; ctx.fillRect(-OFFX, 0, RW, H);
+    ctx.drawImage(menuBg, (RW - w) / 2 - OFFX, (H - h) / 2, w, h);
+    ctx.fillStyle = "#000000aa"; ctx.fillRect(-OFFX, 0, RW, H);
+  } else { ctx.fillStyle = "#0a1208"; ctx.fillRect(-OFFX, 0, RW, H); }
+  ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  ctx.font = "bold 46px Impact, sans-serif"; ctx.fillStyle = "#000"; ctx.fillText("CHOOSE YOUR MISSION", W / 2 + 3, 73);
+  ctx.fillStyle = "#3ddc55"; ctx.fillText("CHOOSE YOUR MISSION", W / 2, 70);
+  for (const c of MISSION_CARDS) {
+    const hover = inRect(c);
+    ctx.fillStyle = hover ? "#2c4a2c" : "#1b2a1b"; rr(c.x, c.y, c.w, c.h, 16); ctx.fill();
+    ctx.strokeStyle = hover ? c.col : "#4a6a4a"; ctx.lineWidth = hover ? 5 : 3; rr(c.x, c.y, c.w, c.h, 16); ctx.stroke();
+    const cx = c.x + c.w / 2;
+    ctx.fillStyle = c.col; ctx.font = "bold 40px Impact, sans-serif"; ctx.fillText(c.title, cx, c.y + 55);
+    ctx.fillStyle = "#fff"; ctx.font = "bold 24px sans-serif"; ctx.fillText(c.sub, cx, c.y + 105);
+    ctx.fillStyle = "#4a6a4a"; ctx.fillRect(c.x + 40, c.y + 130, c.w - 80, 2);
+    ctx.fillStyle = "#cfd8c4"; ctx.font = "18px sans-serif";
+    c.lines.forEach((l, i) => ctx.fillText(l, cx, c.y + 160 + i * 30));
+    ctx.fillStyle = hover ? c.col : "#8aa08a"; ctx.font = "bold 18px sans-serif"; ctx.fillText("▶ CLICK TO START", cx, c.y + c.h - 24);
+  }
+  drawButton(MISSION_BACK, 18);
+}
+
 // ---------- Bucle ----------
 let last = performance.now();
 function loop(now) {
@@ -1651,6 +1699,8 @@ function loop(now) {
     const realW = W; W = BW; ctx.save(); ctx.translate(OFFX, 0);   // menus: centrados en el ancho base
     if (state === "online" || state === "lobby") {
       Net.drawScreen();
+    } else if (state === "missions") {
+      drawMissionScreen();
     } else if (state === "menu") {
       drawWarMenu();
       drawCards(false);
@@ -1672,10 +1722,11 @@ function loop(now) {
       drawCards(true);
     } else if (online) { Net.drawOver(); }
     else drawCenterText([
-      { text: "GAME OVER", font: "bold 60px sans-serif", color: "#ff5a5a" },
+      missionWon ? { text: "MISSION COMPLETE!", font: "bold 60px sans-serif", color: "#3ddc55" }
+        : { text: mission === "m1" ? "MISSION FAILED" : "GAME OVER", font: "bold 60px sans-serif", color: "#ff5a5a" },
       { text: "Time " + Math.floor(playTime / 60) + ":" + String(Math.floor(playTime % 60)).padStart(2, "0") + " · Kills " + kills + " · Score " + score, font: "bold 28px sans-serif" },
       { text: "Best score: " + best, font: "20px sans-serif", color: "#ccc" },
-      { text: "Click to choose a character", font: "bold 26px sans-serif", color: "#ffe27a" },
+      { text: "Click to go back to the menu", font: "bold 26px sans-serif", color: "#ffe27a" },
     ]);
     ctx.restore(); W = realW;
   }
@@ -1739,6 +1790,12 @@ canvas.addEventListener("mousedown", ev => {
     if (c) { switchCharacter(c.id); state = "play"; lockMouse(); }
     return;
   }
+  if (state === "missions") {
+    if (inRect(MISSION_BACK)) { state = "menu"; return; }
+    const mc = MISSION_CARDS.find(inRect);
+    if (mc) { mission = mc.id; reset(); state = "play"; lockMouse(); }
+    return;
+  }
   if (state === "menu") {
     if (inRect(SETTINGS_BTN)) { settingsBack = "menu"; state = "settings"; return; }
     if (inRect(MODE1_BTN)) { twoPlayer = false; return; }
@@ -1748,7 +1805,7 @@ canvas.addEventListener("mousedown", ev => {
     if (c) { selected = c.id; return; }
     const c2 = twoPlayer && CARDS2.find(inRect);
     if (c2) { selected2 = c2.id; return; }
-    if (inRect(READY_BTN)) { reset(); state = "play"; lockMouse(); }   // la partida empieza al pulsar READY
+    if (inRect(READY_BTN)) { state = "missions"; return; }   // READY lleva a elegir mision; la partida empieza al elegirla
     return;
   }
   lockMouse();
@@ -1777,6 +1834,7 @@ window.addEventListener("keydown", ev => {
     if (state === "play") { state = "pause"; mouse.down = false; for (const key in keys) keys[key] = false; }
     else if (state === "pause") { if (performance.now() - lockLostAt > 250) { state = "play"; lockMouse(); } }
     else if (state === "pausechar") state = "pause";
+    else if (state === "missions") state = "menu";
     else if (state === "settings") { saveSettings(); state = settingsBack; }
   }
   if (["arrowup", "arrowdown", "arrowleft", "arrowright", " "].includes(k)) ev.preventDefault();

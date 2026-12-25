@@ -103,7 +103,7 @@ const Net = (() => {
   function startMatch() {
     if (!online || online.role !== "host") return;
     online = { role: "host", mode, myId: 0 };
-    netHost = true; twoPlayer = false; selected = slots[0].c;
+    netHost = true; twoPlayer = false; selected = slots[0].c; mission = "free";   // online no tiene misiones
     reset();
     player.name = nameOf(0); player.col = COLORS[0];
     for (const s of slots) if (s && s.id > 0) {
