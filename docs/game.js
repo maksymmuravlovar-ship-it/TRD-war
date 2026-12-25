@@ -1596,20 +1596,21 @@ function fighterShown(o) {
   return !o.hidden || Math.hypot(o.x - player.x, o.y - player.y) < 60;
 }
 // Niebla: lo que no ve ningun jugador queda oscuro (cada jugador tiene su propio cono)
-const fogCv = document.createElement("canvas"); fogCv.width = Math.ceil(W / 2); fogCv.height = Math.ceil(H / 2);   // media resolucion: es mas rapido y se ve suave sin desenfoque
+const FOG_DIV = 3;   // la niebla se dibuja a 1/3 de resolucion: los bordes de las sombras salen suaves y es mas rapido
+const fogCv = document.createElement("canvas"); fogCv.width = Math.ceil(W / FOG_DIV); fogCv.height = Math.ceil(H / FOG_DIV);   // media resolucion: es mas rapido y se ve suave sin desenfoque
 const fogX = fogCv.getContext("2d");
 function drawFog() {
   const cx = Math.round(cam.x), cy = Math.round(cam.y);
-  fogX.setTransform(0.5, 0, 0, 0.5, 0, 0);
+  fogX.setTransform(1 / FOG_DIV, 0, 0, 1 / FOG_DIV, 0, 0);
   fogX.globalCompositeOperation = "source-over";
   fogX.clearRect(0, 0, W, H);
-  fogX.fillStyle = "rgba(3,5,9,0.9)"; fogX.fillRect(0, 0, W, H);
+  fogX.fillStyle = "rgba(4,7,14,0.88)"; fogX.fillRect(0, 0, W, H);
   fogX.globalCompositeOperation = "destination-out";
   for (const v of visionViewers()) {
     const ox = v.x - cx, oy = v.y - 9 - cy;
     const pts = visPoly(v.x, v.y - 9, v.angle, V_HALF, V_RANGE, V_NEAR);
     const g = fogX.createRadialGradient(ox, oy, V_NEAR * 0.5, ox, oy, V_RANGE);
-    g.addColorStop(0, "rgba(0,0,0,1)"); g.addColorStop(0.7, "rgba(0,0,0,1)"); g.addColorStop(1, "rgba(0,0,0,0.2)");
+    g.addColorStop(0, "rgba(0,0,0,1)"); g.addColorStop(0.55, "rgba(0,0,0,1)"); g.addColorStop(0.8, "rgba(0,0,0,0.75)"); g.addColorStop(1, "rgba(0,0,0,0)");   // se desvanece hasta el borde, sin corte duro
     fogX.fillStyle = g; fogX.beginPath();
     pts.forEach((p, i) => i ? fogX.lineTo(p[0] - cx, p[1] - cy) : fogX.moveTo(p[0] - cx, p[1] - cy));
     fogX.closePath(); fogX.fill();
@@ -1620,7 +1621,7 @@ function drawFog() {
       fogX.fillStyle = g2; fogX.beginPath(); fogX.arc(dx, dy, DRONE_SIGHT, 0, 7); fogX.fill();
     }
   }
-  ctx.imageSmoothingEnabled = true; ctx.drawImage(fogCv, 0, 0, fogCv.width, fogCv.height, -4, -4, W + 8, H + 8);
+  ctx.imageSmoothingEnabled = true; ctx.drawImage(fogCv, 0, 0, fogCv.width, fogCv.height, 0, 0, W, H);
 }
 function drawCrosshair() {
   ctx.strokeStyle = "#fff"; ctx.lineWidth = 2;
@@ -1794,7 +1795,7 @@ function fitCanvas() {
   const nw = Math.max(BW, Math.min(1500, Math.round(H * window.innerWidth / window.innerHeight)));
   if (nw !== canvas.width) {
     canvas.width = nw; W = RW = nw; OFFX = Math.round((nw - BW) / 2);
-    fogCv.width = Math.ceil(nw / 2);
+    fogCv.width = Math.ceil(nw / FOG_DIV);
   }
   const s = Math.min(window.innerWidth / W, window.innerHeight / H);
   canvas.style.width = Math.floor(W * s) + "px";
