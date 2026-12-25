@@ -35,7 +35,49 @@ let wave, playTime, kills, score, spawnTimer, best = 0;
 // Misiones: "m1" = Mision 1 (bosque, matar 50 y sobrevivir 5 min), "free" = partida normal (mapa al azar)
 let mission = "free", missionWon = false;
 const M1_KILLS = 50, M1_TIME = 300;
-const MAX_MEDS = 9, MED_HEAL = 25;   // inventario maximo de botiquines y cuanto cura cada uno
+const MED_HEAL = 25;   // cuanto cura cada botiquin
+// ---- Inventario: 20 huecos por jugador. 0-3 = hotbar (teclas 1-4), 4-19 = mochila. Objetos: "medkit", "drone" (hueco 0 del operador, fijo) ----
+const INV_SIZE = 20;
+const INV_THEMES = [
+  { name: "Orange", frame: "#d98a3a", panel: "#a65a22", slot: "#7a3f17", line: "#e8a35a" },
+  { name: "Blue", frame: "#7f9fb3", panel: "#3c586b", slot: "#2b4252", line: "#9cc0d6" },
+  { name: "Black", frame: "#4a4a4a", panel: "#1e1e1e", slot: "#121212", line: "#5a5a5a" },
+  { name: "Gray", frame: "#c4c4c4", panel: "#8c8c8c", slot: "#6a6a6a", line: "#dcdcdc" },
+];
+const themeOf = () => INV_THEMES[settings.invTheme] || INV_THEMES[0];
+const ITEM_NAMES = { medkit: "Medkit (+" + MED_HEAL + " HP)", drone: "Kamikaze drone (locked)" };
+function invNew(char) { const a = new Array(INV_SIZE).fill(null); if (char === "operator") a[0] = "drone"; return a; }
+function invAdd(f, id) { for (let i = 0; i < INV_SIZE; i++) if (!f.inv[i]) { f.inv[i] = id; return true; } return false; }
+const invCount = (f, id) => f.inv.filter(x => x === id).length;
+// al cambiar de personaje: el operador tiene el dron en el hueco 0; los demas no
+function invFixChar(f) {
+  if (f.char === "operator") {
+    if (f.inv[0] !== "drone") { const it = f.inv[0]; f.inv[0] = "drone"; if (it && !invAdd(f, it)) invDropItem(f, it); }
+  } else if (f.inv[0] === "drone") f.inv[0] = null;
+}
+function invSwap(f, a, b) {
+  if (!(a >= 0 && a < INV_SIZE && b >= 0 && b < INV_SIZE) || a === b) return;
+  if (f.inv[a] === "drone" || f.inv[b] === "drone") return;
+  const t = f.inv[a]; f.inv[a] = f.inv[b]; f.inv[b] = t;
+}
+function invDropItem(f, it) {
+  if (it === "medkit") { pickups.push({ x: f.x, y: f.y + 16, t: 60, inv: true, noPick: f, noT: 1.5 }); float(f.x, f.y - 45, "Medkit dropped", "#ff8080"); }
+}
+function invDrop(f, i) {
+  const it = f.inv[i]; if (!it || it === "drone" || f.dead) return;
+  f.inv[i] = null; invDropItem(f, it);
+}
+// accion de inventario: en un cliente online se pide al anfitrion
+function invDo(f, kind, a, b) {
+  if (online && online.role === "client") { Net.invMsg({ t: "iv", k: kind, a, b }); return; }
+  invApply(f, kind, a, b);
+}
+function invApply(f, kind, a, b) {
+  if (!f || f.dead) return;
+  if (kind === "use") { if (a >= 0 && f.inv[a] === "drone") special(f); else useMedkit(f, a); }
+  else if (kind === "swap") invSwap(f, a, b);
+  else if (kind === "drop") invDrop(f, a);
+}
 const fmtTime = t => Math.floor(t / 60) + ":" + String(Math.floor(t % 60)).padStart(2, "0");
 let shake = 0;
 
@@ -178,7 +220,7 @@ const Sfx = (() => {
 })();
 
 // ---- Opciones (se guardan en el equipo) ----
-const settings = { volume: 70, sens: 50 };   // volumen 0-100, sensibilidad 1-100
+const settings = { volume: 70, sens: 50, invTheme: 0 };   // volumen 0-100, sensibilidad 1-100
 try { Object.assign(settings, JSON.parse(localStorage.getItem("trd-settings") || "{}")); } catch (e) {}
 function saveSettings() { try { localStorage.setItem("trd-settings", JSON.stringify(settings)); } catch (e) {} }
 Sfx.setVolume(settings.volume);
@@ -195,8 +237,8 @@ function keyName(ev) {
 }
 // ---- Controles configurables (se guardan en localStorage) ----
 const DEFAULT_BINDS = {
-  p1: { up: "w", down: "s", left: "a", right: "d", reload: "r", ability: "q", medkit: "e" },
-  p2: { up: "arrowup", down: "arrowdown", left: "arrowleft", right: "arrowright", aimUp: "i", aimDown: "k", aimLeft: "j", aimRight: "l", attack: "enter", reload: "shift", ability: " ", medkit: "backspace" },
+  p1: { up: "w", down: "s", left: "a", right: "d", reload: "r", ability: "q", medkit: "e", inv: "tab" },
+  p2: { up: "arrowup", down: "arrowdown", left: "arrowleft", right: "arrowright", aimUp: "i", aimDown: "k", aimLeft: "j", aimRight: "l", attack: "enter", reload: "shift", ability: " ", medkit: "backspace", inv: "o" },
 };
 const binds = { p1: Object.assign({}, DEFAULT_BINDS.p1), p2: Object.assign({}, DEFAULT_BINDS.p2) };
 try { const s = JSON.parse(localStorage.getItem("trd-binds") || "{}"); for (const p of ["p1", "p2"]) Object.assign(binds[p], s[p] || {}); } catch (e) {}
@@ -492,6 +534,7 @@ function makeFighter(x, y, char) {
   return {
     x, y, r: 14, hp: st.hp, maxHp: st.hp, angle: 0, speed: st.speed, hurt: 0, walk: 0, moving: false, char, cd: 0, drone: null,
     ammo: MAG, reloadT: 0, heat: 0, shotTimer: 0, swingT: 0, weaponIdx: hasSidearm(char) ? 1 : 0,
+    inv: invNew(char),
   };
 }
 function reset() {
@@ -737,6 +780,7 @@ function update(dt) {
   // sube con el tiempo de juego: mejores tipos de enemigo y mas a la vez.
   playTime += dt;
   wave = 1 + Math.floor(playTime / 30);
+  for (const f of fighters) if (f.char === "medic" && !f.dead && f.cd <= 0 && invAdd(f, "medkit")) { f.cd = MEDKIT_CD; float(f.x, f.y - 45, "+1 Medkit", "#ff8080"); }   // el medico fabrica un botiquin cada 15 s
   if (mission === "m1" && !online && !missionWon && kills >= M1_KILLS && playTime >= M1_TIME) { missionWon = true; best = Math.max(best, score); state = "over"; return; }   // mision cumplida
   if (isVersus()) {   // versus: sin enemigos, con cuenta atras
     vsTime -= dt;
@@ -858,7 +902,7 @@ function update(dt) {
     if (kills % 10 === 0) float(e.x, e.y - 20, "не надо!", "#7dff7d");
     else float(e.x, e.y - 30, pickLine(DEATH_LINES), "#ffd9a0");
     // en 2 jugadores los medkits los pone el medico (salvo en la Mision 1, donde los enemigos sueltan botiquines para el inventario)
-    if ((!twoPlayer || mission === "m1") && Math.random() < (mission === "m1" ? 0.18 : 0.15)) { const p = { x: e.x, y: e.y, t: mission === "m1" ? 25 : 10, drop: true };
+    if ((!twoPlayer || mission === "m1") && Math.random() < (mission === "m1" ? 0.18 : 0.15)) { const p = { x: e.x, y: e.y, t: mission === "m1" ? 25 : 10, inv: mission === "m1" };
       resolveSolids(p, 14); pickups.push(p); }
   }
   enemies = enemies.filter(e => e.hp > 0);
@@ -866,11 +910,11 @@ function update(dt) {
   // Botiquines
   for (const p of pickups) {
     p.t -= dt;
+    if (p.noT > 0) p.noT -= dt;
     for (const T of targets) if (p.t > 0 && Math.hypot(T.x - p.x, T.y - p.y) < T.r + 12) {
-      if (p.drop && mission === "m1" && !online) {   // Mision 1: el botiquin se guarda en el inventario, se usa con la tecla
-        if ((T.meds || 0) >= MAX_MEDS) continue;
-        T.meds = (T.meds || 0) + 1; p.t = 0;
-        float(p.x, p.y - 10, "+1 Medkit", "#ff8080");
+      if (p.noPick === T && p.noT > 0) continue;   // quien lo suelta no lo recoge al instante
+      if (p.inv) {   // botiquin de inventario (Mision 1 o soltado por un jugador): se guarda y se usa con la tecla
+        if (invAdd(T, "medkit")) { p.t = 0; float(p.x, p.y - 10, "+1 Medkit", "#ff8080"); }
         continue;
       }
       T.hp = Math.min(T.maxHp, T.hp + 25); p.t = 0;
@@ -953,19 +997,21 @@ function droneBlast(x, y, owner) {
   puff(x, y, "#ffb347", 30); puff(x, y, "#ff6a2a", 16); puff(x, y, "#555", 14);
   shake = Math.max(shake, 12); Sfx.boom();
 }
-// Usar un botiquin del inventario (Mision 1)
-function useMedkit(f) {
-  if (!f || state !== "play" || f.dead || !(f.meds > 0) || f.hp >= f.maxHp) return;
-  f.meds--; f.hp = Math.min(f.maxHp, f.hp + MED_HEAL);
+// Usar un botiquin del inventario (idx = hueco concreto, o -1 = el primero que haya)
+function useMedkit(f, idx = -1) {
+  if (!f || state !== "play" || f.dead || f.hp >= f.maxHp) return;
+  const i = idx >= 0 ? idx : f.inv.indexOf("medkit");
+  if (i < 0 || f.inv[i] !== "medkit") return;
+  f.inv[i] = null; f.hp = Math.min(f.maxHp, f.hp + MED_HEAL);
   float(f.x, f.y - 45, "+" + MED_HEAL, "#ff8080");
 }
 // Habilidad especial: dron (operador) o medkit (medico)
 function special(o) {
   if ((state !== "play" && !online) || o.dead) return;
   if (o.char === "operator") opSpace(o);
-  else if (o.char === "medic" && o.cd <= 0) {
-    pickups.push({ x: o.x, y: o.y + 16, t: 30 });
-    o.cd = MEDKIT_CD; float(o.x, o.y - 45, "Medkit placed", "#ff8080");
+  else if (o.char === "medic") {   // soltar un botiquin del inventario para que otro jugador lo recoja
+    const i = o.inv.indexOf("medkit");
+    if (i >= 0) invDrop(o, i);
   }
 }
 function opSpace(o) {
@@ -1277,7 +1323,7 @@ function drawEnemy(e) {
 const CHAR_NAMES = { sergiy: "Sergiy", lopata: "Maksym", knife: "Ophthalmologist", operator: "Drone Operator", medic: "Medic" };
 // texto de la habilidad especial (dron / medkit) o null si el personaje no tiene
 function abilityLine(o, key, steer) {
-  if (o.char === "medic") return o.cd > 0 ? ["Medkit ready in " + Math.ceil(o.cd) + "s", "#fff"] : ["MEDKIT READY · press " + key, "#9cff9c"];
+  if (o.char === "medic") return o.cd > 0 ? ["Medkits: " + invCount(o, "medkit") + " · +1 in " + Math.ceil(o.cd) + "s · " + key + " = drop one", "#fff"] : ["Inventory full · " + key + " = drop one", "#ffd27a"];
   if (o.char === "operator") {
     if (o.drone) return ["DRONE LIVE " + Math.ceil(o.drone.t) + "s · " + steer + " steer · " + key + " = detonate", "#9cd0ff"];
     return o.cd > 0 ? ["Drone ready in " + Math.ceil(o.cd) + "s", "#fff"] : ["DRONE READY · press " + key, "#9cff9c"];
@@ -1285,7 +1331,7 @@ function abilityLine(o, key, steer) {
   return null;
 }
 function drawHUD() {
-  if (p2) drawHUD2();
+  if (p2) drawHotbarHUD(p2, "right", "#3a8fd8", "P2 " + CHAR_NAMES[p2.char], b2, false);
   if (online) Net.drawHUD();
   if (biomeBanner > 0) {   // nombre del bioma al empezar
     ctx.globalAlpha = Math.min(1, biomeBanner); ctx.textAlign = "center"; ctx.textBaseline = "middle";
@@ -1301,54 +1347,125 @@ function drawHUD() {
     ctx.fillStyle = okK ? "#7dff8a" : "#fff"; ctx.fillText((okK ? "✔ " : "") + "Kills " + Math.min(kills, M1_KILLS) + " / " + M1_KILLS, W / 2 - 85, 30);
     ctx.fillStyle = okT ? "#7dff8a" : "#fff"; ctx.fillText((okT ? "✔ " : "") + "Survive " + fmtTime(Math.min(playTime, M1_TIME)) + " / " + fmtTime(M1_TIME), W / 2 + 80, 30);
   }
-  ctx.textBaseline = "top"; ctx.textAlign = "left";
-  ctx.fillStyle = "#000a"; ctx.fillRect(10, 10, 210, 20);
-  ctx.fillStyle = "#d33"; ctx.fillRect(12, 12, 206 * Math.max(0, player.hp) / player.maxHp, 16);
-  ctx.fillStyle = "#fff"; ctx.font = "bold 13px sans-serif";
-  ctx.fillText((p2 ? "P1 " : "") + "Health " + Math.max(0, Math.ceil(player.hp)), 16, 13);
+  ctx.textBaseline = "top"; ctx.textAlign = "left"; ctx.fillStyle = "#fff";
   ctx.font = "bold 16px sans-serif";
-  ctx.fillText(isVersus() ? "Kills " + (player.kills || 0) + "   Deaths " + (player.deaths || 0) : "Kills " + kills + "   Score " + score, 10, 38);
-  if (mission === "m1" && !online) { ctx.fillStyle = (player.meds || 0) > 0 ? "#ff9c9c" : "#aaa"; ctx.fillText("✚ Medkits: " + (player.meds || 0) + "   [" + keyLabel(b1.medkit) + "]", 10, 82); }
-  if (player.hidden) { ctx.fillStyle = "#9cff9c"; ctx.fillText("HIDDEN", 10, 60); }
-  if (player.dead) { ctx.fillStyle = "#ff9c9c"; ctx.fillText("DOWN · respawn in " + Math.ceil(player.rt) + "s", 10, 60); }
-  else {
-    const a = abilityLine(player, keyLabel(b1.ability), "move keys");
-    if (a) { ctx.font = "bold 14px sans-serif"; ctx.fillStyle = a[1]; ctx.fillText(a[0], 10, H - 62); }
+  ctx.fillText(isVersus() ? "Kills " + (player.kills || 0) + "   Deaths " + (player.deaths || 0) : "Kills " + kills + "   Score " + score, 10, 10);
+  if (player.hidden) { ctx.fillStyle = "#9cff9c"; ctx.fillText("HIDDEN", 10, 32); }
+  drawHotbarHUD(player, "left", "#d33", (p2 ? "P1 " : "") + "Health", b1, true);
+}
+
+// ---- Hotbar (abajo): [arma] [4 huecos] [municion], con la vida encima ----
+function drawHotbarHUD(f, side, barCol, label, bnd, numbers) {
+  const th = themeOf(), S = 40, G = 4, trayW = 4 * S + 3 * G + 8;
+  const total = 92 + 6 + trayW + 6 + 96;
+  const x0 = side === "left" ? 10 : W - 10 - total, y0 = H - 10 - S;
+  ctx.textBaseline = "middle";
+  // vida
+  ctx.fillStyle = "#000b"; ctx.fillRect(x0, y0 - 32, total, 22);
+  ctx.fillStyle = barCol; ctx.fillRect(x0 + 2, y0 - 30, (total - 4) * Math.max(0, f.hp) / f.maxHp, 18);
+  ctx.fillStyle = "#fff"; ctx.font = "bold 13px sans-serif"; ctx.textAlign = "left";
+  ctx.fillText(f.dead ? label + " · DOWN, respawn in " + Math.ceil(f.rt) + "s" : label + " " + Math.max(0, Math.ceil(f.hp)) + " / " + f.maxHp, x0 + 8, y0 - 20);
+  // habilidad (texto sobre la vida)
+  if (!f.dead) {
+    const a = abilityLine(f, keyLabel(bnd.ability), "move keys");
+    if (a) { ctx.font = "bold 13px sans-serif"; ctx.fillStyle = a[1]; ctx.textAlign = side === "left" ? "left" : "right"; ctx.fillText(a[0], side === "left" ? x0 : x0 + total, y0 - 44); }
   }
-  // Weapons
-  if (MELEE[player.char]) {
-    ctx.fillStyle = "#ffe27acc"; ctx.fillRect(10, H - 34, 250, 24);
-    ctx.fillStyle = "#000"; ctx.font = "bold 13px sans-serif";
-    ctx.fillText(player.char === "knife" ? "Knife · click to slash (fast, short range)" : "Shovel · click to swing (blocks bullets)", 16, H - 29);
-  } else {
-    const w = WEAPONS[player.weaponIdx];
-    ctx.fillStyle = "#ffe27acc"; ctx.fillRect(10, H - 34, 106, 24);
-    ctx.fillStyle = "#000"; ctx.font = "bold 13px sans-serif";
-    ctx.fillText(w.name, 16, H - 29);
-    ctx.font = "bold 16px sans-serif"; ctx.fillStyle = "#fff";
-    ctx.fillText(player.reloadT > 0 ? "Reloading..." : "Ammo " + player.ammo + " / " + MAG + "   (" + keyLabel(b1.reload) + " = reload)", 126, H - 31);
+  // arma (izquierda)
+  ctx.fillStyle = th.frame; rr(x0, y0 - 4, 92, S + 8, 8); ctx.fill();
+  ctx.fillStyle = th.panel; rr(x0 + 3, y0 - 1, 86, S + 2, 6); ctx.fill();
+  ctx.fillStyle = "#fff"; ctx.font = "bold 14px sans-serif"; ctx.textAlign = "center";
+  const melee = MELEE[f.char];
+  ctx.fillText(melee ? (f.char === "knife" ? "Knife" : "Shovel") : WEAPONS[f.weaponIdx].name, x0 + 46, y0 + S / 2 - 7);
+  ctx.font = "10px sans-serif"; ctx.fillStyle = "#ffffffcc"; ctx.fillText(melee ? (f.char === "knife" ? "fast slash" : "blocks bullets") : "weapon", x0 + 46, y0 + S / 2 + 9);
+  // hotbar (4 huecos)
+  const tx = x0 + 92 + 6;
+  ctx.fillStyle = th.frame; rr(tx, y0 - 4, trayW, S + 8, 8); ctx.fill();
+  for (let i = 0; i < 4; i++) {
+    const sx = tx + 4 + i * (S + G);
+    ctx.fillStyle = th.slot; rr(sx, y0, S, S, 5); ctx.fill();
+    ctx.strokeStyle = th.line; ctx.lineWidth = 2; rr(sx, y0, S, S, 5); ctx.stroke();
+    const it = f.inv[i];
+    if (it) drawItemIcon(it, sx + S / 2, y0 + S / 2, S - 10);
+    if (it === "drone") {
+      if (f.drone) { ctx.fillStyle = "#4aa0d899"; rr(sx, y0, S, S, 5); ctx.fill(); ctx.fillStyle = "#fff"; ctx.font = "bold 11px sans-serif"; ctx.textAlign = "center"; ctx.fillText("LIVE", sx + S / 2, y0 + S - 8); }
+      else if (f.cd > 0) { ctx.fillStyle = "#000a"; rr(sx, y0, S, S, 5); ctx.fill(); ctx.fillStyle = "#fff"; ctx.font = "bold 16px sans-serif"; ctx.textAlign = "center"; ctx.fillText(Math.ceil(f.cd), sx + S / 2, y0 + S / 2); }
+    }
+    if (numbers) { ctx.fillStyle = "#ffffffcc"; ctx.font = "bold 10px sans-serif"; ctx.textAlign = "left"; ctx.fillText(String(i + 1), sx + 4, y0 + 8); }
+  }
+  // municion (derecha)
+  const ax = tx + trayW + 6;
+  ctx.fillStyle = th.frame; rr(ax, y0 - 4, 96, S + 8, 8); ctx.fill();
+  ctx.fillStyle = th.panel; rr(ax + 3, y0 - 1, 90, S + 2, 6); ctx.fill();
+  ctx.textAlign = "center"; ctx.fillStyle = "#fff";
+  if (melee) { ctx.font = "bold 14px sans-serif"; ctx.fillText("MELEE", ax + 48, y0 + S / 2); }
+  else if (f.reloadT > 0) { ctx.font = "bold 13px sans-serif"; ctx.fillStyle = "#ffe27a"; ctx.fillText("RELOADING", ax + 48, y0 + S / 2); }
+  else {
+    ctx.font = "bold 20px sans-serif"; ctx.fillText(f.ammo + " / " + MAG, ax + 48, y0 + S / 2 - 6);
+    ctx.font = "10px sans-serif"; ctx.fillStyle = "#ffffffcc"; ctx.fillText(keyLabel(bnd.reload) + " = reload", ax + 48, y0 + S / 2 + 11);
+  }
+  ctx.textAlign = "left";
+}
+function drawItemIcon(id, cx, cy, s) {
+  if (id === "medkit") {
+    if (medkitImg.complete && medkitImg.naturalWidth) {
+      const k = s / Math.max(medkitImg.naturalWidth, medkitImg.naturalHeight), w = medkitImg.naturalWidth * k, h = medkitImg.naturalHeight * k;
+      ctx.drawImage(medkitImg, cx - w / 2, cy - h / 2, w, h);
+    } else { ctx.fillStyle = "#e8e8e8"; ctx.fillRect(cx - s / 2, cy - s / 3, s, s * 2 / 3); ctx.fillStyle = "#d33"; ctx.fillRect(cx - 2, cy - 8, 4, 16); ctx.fillRect(cx - 8, cy - 2, 16, 4); }
+  } else if (id === "drone") {
+    ctx.save(); ctx.translate(cx, cy); const k = s / 36;
+    ctx.strokeStyle = "#1a1d1a"; ctx.lineWidth = 3 * k;
+    ctx.beginPath(); ctx.moveTo(-13 * k, -8 * k); ctx.lineTo(13 * k, 8 * k); ctx.moveTo(13 * k, -8 * k); ctx.lineTo(-13 * k, 8 * k); ctx.stroke();
+    for (const [rx, ry] of [[-13, -8], [13, -8], [-13, 8], [13, 8]]) { ctx.fillStyle = "rgba(200,220,255,0.55)"; ctx.beginPath(); ctx.arc(rx * k, ry * k, 7 * k, 0, 7); ctx.fill(); }
+    ctx.fillStyle = "#2c322c"; rr(-7 * k, -5 * k, 14 * k, 10 * k, 3 * k); ctx.fill();
+    ctx.fillStyle = "#e07a2a"; ctx.fillRect(-3 * k, -2 * k, 6 * k, 5 * k);
+    ctx.restore();
   }
 }
 
-function drawHUD2() {
-  const x = W - 220;
-  ctx.textBaseline = "top"; ctx.textAlign = "left";
-  ctx.fillStyle = "#000a"; ctx.fillRect(x - 2, 10, 212, 20);
-  ctx.fillStyle = "#3a8fd8"; ctx.fillRect(x, 12, 208 * Math.max(0, p2.hp) / p2.maxHp, 16);
-  ctx.fillStyle = "#fff"; ctx.font = "bold 13px sans-serif";
-  ctx.fillText("P2 " + CHAR_NAMES[p2.char] + " " + (p2.dead ? "DOWN" : Math.max(0, Math.ceil(p2.hp))), x + 4, 13);
-  ctx.font = "bold 13px sans-serif"; ctx.textAlign = "right";
-  if (mission === "m1" && !online) { ctx.fillStyle = (p2.meds || 0) > 0 ? "#ff9c9c" : "#aaa"; ctx.fillText("✚ Medkits: " + (p2.meds || 0) + "   [" + keyLabel(b2.medkit) + "]", W - 10, 56); }
-  if (p2.dead) { ctx.fillStyle = "#ff9c9c"; ctx.fillText("Respawn in " + Math.ceil(p2.rt) + "s", W - 10, 36); }
-  else {
-    const a = abilityLine(p2, keyLabel(b2.ability), "move keys");
-    if (a) { ctx.fillStyle = a[1]; ctx.fillText(a[0], W - 10, H - 62); }
-    ctx.fillStyle = "#fff"; ctx.font = "bold 14px sans-serif";
-    const wl = MELEE[p2.char] ? (p2.char === "knife" ? "Knife" : "Shovel") : WEAPONS[p2.weaponIdx].name + (p2.reloadT > 0 ? " · reloading..." : "  " + p2.ammo + " / " + MAG);
-    ctx.fillText(wl + "   (" + keyLabel(b2.attack) + " = attack" + (MELEE[p2.char] ? "" : ", " + keyLabel(b2.reload) + " = reload") + ")", W - 10, H - 31);
-    ctx.textAlign = "right";
+// ---- Inventario completo (se abre con la tecla de inventario; Esc o la misma tecla lo cierran) ----
+let invOpen = null, invSel = -1;
+function invLayout() {
+  const PW = 290, PH = 390, px = Math.round(W / 2 - PW / 2), py = Math.round(H / 2 - PH / 2);
+  const S = 48, G = 6, gx = px + (PW - (4 * S + 3 * G)) / 2, gy = py + 54, hy = py + 292, rects = [];
+  for (let r = 0; r < 4; r++) for (let c = 0; c < 4; c++) rects.push({ i: 4 + r * 4 + c, x: gx + c * (S + G), y: gy + r * (S + G), w: S, h: S });
+  for (let c = 0; c < 4; c++) rects.push({ i: c, x: gx + c * (S + G), y: hy, w: S, h: S });
+  return { px, py, PW, PH, rects };
+}
+function toggleInv(f) {
+  if (invOpen === f) { closeInv(); return; }
+  if (!f || f.dead) return;
+  invOpen = f; invSel = -1; mouse.down = false; for (const key in keys) keys[key] = false;
+  if (document.pointerLockElement) document.exitPointerLock();
+}
+function closeInv() { invOpen = null; invSel = -1; lockMouse(); }
+function invClick(ev) {
+  const L = invLayout(), r = L.rects.find(inRect), f = invOpen;
+  if (!r) return;
+  if (ev.button === 2) { if (f.inv[r.i]) invDo(f, "drop", r.i); invSel = -1; return; }
+  if (invSel < 0) { if (f.inv[r.i] && f.inv[r.i] !== "drone") invSel = r.i; }
+  else { if (r.i !== invSel) invDo(f, "swap", invSel, r.i); invSel = -1; }
+}
+function drawInventory() {
+  const f = invOpen; if (!f) return;
+  if (f.dead) { invOpen = null; return; }
+  const th = themeOf(), L = invLayout();
+  ctx.fillStyle = "rgba(0,0,0,0.55)"; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = th.frame; rr(L.px, L.py, L.PW, L.PH, 16); ctx.fill();
+  ctx.fillStyle = th.panel; rr(L.px + 6, L.py + 6, L.PW - 12, L.PH - 12, 12); ctx.fill();
+  ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillStyle = "#fff"; ctx.font = "bold 16px sans-serif";
+  ctx.fillText("INVENTORY" + (p2 ? (f === player ? " · P1" : " · P2") : "") + " · " + CHAR_NAMES[f.char], L.px + L.PW / 2, L.py + 28);
+  let hover = null;
+  for (const r of L.rects) {
+    const on = r.i === invSel, hv = inRect(r), it = f.inv[r.i];
+    ctx.fillStyle = th.slot; rr(r.x, r.y, r.w, r.h, 6); ctx.fill();
+    ctx.strokeStyle = on ? "#ffe27a" : hv ? "#fff" : th.line; ctx.lineWidth = on ? 3 : 2; rr(r.x, r.y, r.w, r.h, 6); ctx.stroke();
+    if (it) drawItemIcon(it, r.x + r.w / 2, r.y + r.h / 2, r.w - 12);
+    if (hv && it) hover = it;
   }
-  ctx.textAlign = "left";
+  ctx.fillStyle = "#ffffffcc"; ctx.font = "bold 12px sans-serif"; ctx.fillText("HOTBAR  (keys 1-4)", L.px + L.PW / 2, L.py + 279);
+  ctx.font = "12px sans-serif"; ctx.fillStyle = "#fff";
+  if (hover) ctx.fillText(ITEM_NAMES[hover], L.px + L.PW / 2, L.py + 358);
+  else { ctx.fillText("Click a slot, then another to move it", L.px + L.PW / 2, L.py + 352); ctx.fillText("Right-click = drop · Esc / Tab = close", L.px + L.PW / 2, L.py + 370); }
 }
 function drawCenterText(lines, y0 = 190, step = 46) {
   ctx.fillStyle = "#000c"; ctx.fillRect(-OFFX, 0, RW, H);
@@ -1375,17 +1492,18 @@ function drawModeBtn(b, on) {
   ctx.textAlign = "center"; ctx.textBaseline = "middle";
   ctx.fillStyle = on ? "#ffe27a" : "#fff"; ctx.font = "bold 18px sans-serif"; ctx.fillText(b.label, b.x + b.w / 2, b.y + b.h / 2);
 }
-const CONTROLS_BTN = { label: "Controls (keybinds)", x: 330, y: 404, w: 300, h: 50 };
+const CONTROLS_BTN = { label: "Controls (keybinds)", x: 330, y: 456, w: 300, h: 44 };
+const THEME_RECTS = INV_THEMES.map((t, i) => ({ i, x: 280 + i * 104, y: 412, w: 92, h: 32 }));
 const CTRL_RESET = { label: "Reset defaults", x: 190, y: 570, w: 260, h: 44 };
 const CTRL_BACK = { label: "Back", x: 510, y: 570, w: 260, h: 44 };
 const BIND_ROWS = {
-  p1: [["up", "Move up"], ["down", "Move down"], ["left", "Move left"], ["right", "Move right"], ["reload", "Reload"], ["ability", "Ability (drone/medkit)"], ["medkit", "Use medkit (Mission 1)"]],
-  p2: [["up", "Move up"], ["down", "Move down"], ["left", "Move left"], ["right", "Move right"], ["aimUp", "Aim up"], ["aimDown", "Aim down"], ["aimLeft", "Aim left"], ["aimRight", "Aim right"], ["attack", "Attack"], ["reload", "Reload"], ["ability", "Ability (drone/medkit)"], ["medkit", "Use medkit (Mission 1)"]],
+  p1: [["up", "Move up"], ["down", "Move down"], ["left", "Move left"], ["right", "Move right"], ["reload", "Reload"], ["ability", "Ability (drone/medkit)"], ["medkit", "Use medkit"], ["inv", "Open inventory"]],
+  p2: [["up", "Move up"], ["down", "Move down"], ["left", "Move left"], ["right", "Move right"], ["aimUp", "Aim up"], ["aimDown", "Aim down"], ["aimLeft", "Aim left"], ["aimRight", "Aim right"], ["attack", "Attack"], ["reload", "Reload"], ["ability", "Ability (drone/medkit)"], ["medkit", "Use medkit"], ["inv", "Open inventory"]],
 };
 let rebinding = null;   // { pl, act } mientras se espera una tecla
 function bindRects() {
   const out = [];
-  for (const [pl, cx] of [["p1", 40], ["p2", 500]]) BIND_ROWS[pl].forEach(([act, label], i) => out.push({ pl, act, label, lx: cx, x: cx + 235, y: 134 + i * 33, w: 150, h: 28 }));
+  for (const [pl, cx] of [["p1", 40], ["p2", 500]]) BIND_ROWS[pl].forEach(([act, label], i) => out.push({ pl, act, label, lx: cx, x: cx + 235, y: 134 + i * 31, w: 150, h: 28 }));
   return out;
 }
 function assignKey(pl, act, k) {
@@ -1406,12 +1524,12 @@ function drawControls() {
     ctx.fillText(wait ? "press a key..." : keyLabel(binds[r.pl][r.act]), r.x + r.w / 2, r.y + r.h / 2);
   }
   ctx.textAlign = "left"; ctx.fillStyle = "#bbb"; ctx.font = "14px sans-serif";
-  ctx.fillText("Attack / aim: mouse (click)", 40, 134 + 7 * 33 + 14);
+  ctx.fillText("Attack / aim: mouse (click)", 40, 134 + 8 * 31 + 14);
   ctx.textAlign = "center"; ctx.fillStyle = "#ccc";
-  ctx.fillText("Click a box, then press the new key · Esc = cancel · a key already in use swaps with its owner", W / 2, 545);
+  ctx.fillText("Click a box, then press the new key · Esc = cancel · a key already in use swaps with its owner · 1-4 = hotbar slots (P1)", W / 2, 548);
   drawButton(CTRL_RESET, 18); drawButton(CTRL_BACK, 18);
 }
-const BACK_BTN = { label: "Back", x: 330, y: 470, w: 300, h: 56 };
+const BACK_BTN = { label: "Back", x: 330, y: 514, w: 300, h: 50 };
 const SLIDERS = [
   { id: "volume", label: "Sound volume", min: 0, max: 100, x: 280, y: 215, w: 400 },
   { id: "sens", label: "Mouse sensitivity", min: 1, max: 100, x: 280, y: 345, w: 400 },
@@ -1442,7 +1560,16 @@ function drawSettings() {
     ctx.strokeStyle = "#ffe27a"; ctx.lineWidth = 3; ctx.stroke();
   }
   ctx.textAlign = "center"; ctx.fillStyle = "#ccc"; ctx.font = "16px sans-serif";
-  ctx.fillText("Volume 0-100 · Sensitivity 1-100 · drag the sliders · M = mute", W / 2, 388);
+  ctx.fillText("Volume 0-100 · Sensitivity 1-100 · drag the sliders · M = mute", W / 2, 372);
+  ctx.textAlign = "left"; ctx.fillStyle = "#fff"; ctx.font = "bold 20px sans-serif"; ctx.fillText("Inventory color", 280, 398);
+  for (const r of THEME_RECTS) {
+    const t = INV_THEMES[r.i], on = settings.invTheme === r.i, hv = inRect(r);
+    ctx.fillStyle = t.frame; rr(r.x, r.y, r.w, r.h, 8); ctx.fill();
+    ctx.fillStyle = t.panel; rr(r.x + 4, r.y + 4, r.w - 8, r.h - 8, 5); ctx.fill();
+    ctx.strokeStyle = on ? "#ffe27a" : hv ? "#fff" : "#00000088"; ctx.lineWidth = on ? 4 : 2; rr(r.x, r.y, r.w, r.h, 8); ctx.stroke();
+    ctx.textAlign = "center"; ctx.fillStyle = "#fff"; ctx.font = "bold 13px sans-serif"; ctx.fillText(t.name, r.x + r.w / 2, r.y + r.h / 2);
+  }
+  ctx.textAlign = "center";
   drawButton(CONTROLS_BTN, 22);
   drawButton(BACK_BTN);
 }
@@ -1470,7 +1597,7 @@ function switchCharacter(id, f = player) {
   f.hp = Math.max(1, Math.round(f.maxHp * ratio));
   f.speed = CHAR_STATS[id].speed;
   f.swingT = 0; f.shotTimer = 0.3; f.drone = null; f.weaponIdx = hasSidearm(id) ? 1 : 0;
-  f.ammo = MAG; f.reloadT = 0; f.heat = 0;
+  f.ammo = MAG; f.reloadT = 0; f.heat = 0; invFixChar(f);
   float(f.x, f.y - 45, CHAR_NAMES[id], "#ffe27a");
 }
 
@@ -1700,14 +1827,16 @@ function drawMissionCards() {
 let last = performance.now();
 function loop(now) {
   const dt = Math.min(0.05, (now - last) / 1000); last = now;
-  canvas.style.cursor = state === "play" ? "none" : "default";
+  if (state !== "play") invOpen = null;
+  canvas.style.cursor = state === "play" && !invOpen ? "none" : "default";
   if (state !== "play" && document.pointerLockElement) document.exitPointerLock();
   // online: la partida sigue corriendo aunque abras pausa / ajustes (no se puede pausar a los demas)
   const live = state === "play" || (online && ["pause", "pausechar", "settings", "controls"].includes(state));
   if (live) {
     if (online && online.role === "client") Net.clientUpdate(dt);
-    else { update(dt); if (online) Net.hostTick(dt); }
+    else { if (!invOpen || online) update(dt); if (online) Net.hostTick(dt); }   // con el inventario abierto la partida se congela (menos online)
     draw();
+    if (invOpen) drawInventory();
   }
   if (state !== "play") {
     if (!live) { if (player && !(state === "online" || state === "lobby")) draw(); else drawGround(); }
@@ -1758,7 +1887,7 @@ function lockMouse() {
 }
 let lockLostAt = 0;
 document.addEventListener("pointerlockchange", () => {
-  if (!document.pointerLockElement && state === "play") {   // Esc libera el raton: pausar
+  if (!document.pointerLockElement && state === "play" && !invOpen) {   // Esc libera el raton: pausar
     lockLostAt = performance.now();
     state = "pause"; mouse.down = false; for (const key in keys) keys[key] = false;
   }
@@ -1777,11 +1906,13 @@ function setMouse(ev) {
 canvas.addEventListener("mousemove", ev => { setMouse(ev); if (dragSlider) setSliderFromMouse(dragSlider); });
 canvas.addEventListener("mousedown", ev => {
   setMouse(ev);
+  if (invOpen) { invClick(ev); return; }
   if (state === "over") { if (online) Net.leave(); state = "menu"; return; }
   if (state === "online" || state === "lobby") { Net.click(); return; }
   if (state === "settings") {
     const s = SLIDERS.find(s => Math.abs(mouse.x - (s.x + s.w / 2)) <= s.w / 2 + 16 && Math.abs(mouse.y - s.y) <= 24);
     if (s) { dragSlider = s; setSliderFromMouse(s); }
+    else if (THEME_RECTS.find(inRect)) { settings.invTheme = THEME_RECTS.find(inRect).i; saveSettings(); }
     else if (inRect(CONTROLS_BTN)) { saveSettings(); state = "controls"; rebinding = null; }
     else if (inRect(BACK_BTN)) { saveSettings(); state = settingsBack; }
     return;
@@ -1848,6 +1979,7 @@ window.addEventListener("keydown", ev => {
   if (state === "online" && Net.key(ev, k)) { ev.preventDefault(); return; }   // escribir el codigo de sala
   keys[k] = true;
   if (k === "escape") {
+    if (invOpen) { closeInv(); return; }
     if (state === "online" || state === "lobby") { Net.back(); return; }
     if (state === "controls") { saveBinds(); state = "settings"; return; }
     if (state === "play") { state = "pause"; mouse.down = false; for (const key in keys) keys[key] = false; }
@@ -1856,8 +1988,16 @@ window.addEventListener("keydown", ev => {
     else if (state === "charselect") state = "menu";
     else if (state === "settings") { saveSettings(); state = settingsBack; }
   }
-  if (["arrowup", "arrowdown", "arrowleft", "arrowright", " ", "backspace"].includes(k)) ev.preventDefault();
-  if (!ev.repeat && mission === "m1" && !online) { if (k === b1.medkit) useMedkit(player); if (p2 && k === b2.medkit) useMedkit(p2); }
+  if (["arrowup", "arrowdown", "arrowleft", "arrowright", " ", "backspace", "tab"].includes(k)) ev.preventDefault();
+  if (!ev.repeat && state === "play" && player) {   // botiquin, inventario y hotbar 1-4
+    if (k === b1.inv) toggleInv(player);
+    else if (p2 && k === b2.inv) toggleInv(p2);
+    else if (!invOpen || online) {
+      if (k === b1.medkit) invDo(player, "use", -1);
+      if (p2 && k === b2.medkit) invDo(p2, "use", -1);
+      if (/^[1-4]$/.test(k)) invDo(player, "use", +k - 1);
+    }
+  }
   // Habilidades: tecla del J2 y tecla del J1 (en solitario, Espacio tambien vale para el J1)
   if (!ev.repeat && online) { if (state === "play" && (k === b1.ability || k === " ")) Net.ability(); }
   else if (!ev.repeat) {
