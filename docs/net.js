@@ -151,9 +151,19 @@ const Net = (() => {
     evq = [];
     return m;
   }
+  // a cada cliente solo se le mandan los enemigos / balas cercanos a su pantalla (menos datos = menos lag)
+  function snapFor(base, f) {
+    if (!f) return base;
+    const near = a => Math.abs(a[a.length === 9 ? 1 : 0] - f.x) < 1000 && Math.abs(a[a.length === 9 ? 2 : 1] - f.y) < 650;
+    return Object.assign({}, base, { e: base.e.filter(near), b: base.b.filter(near), eb: base.eb.filter(near) });
+  }
   function hostTick(dt) {
     snapT += dt;
-    if (snapT >= SNAP_DT) { snapT = 0; sendAll(snapshot()); }
+    if (snapT >= SNAP_DT) {
+      snapT = 0;
+      const base = snapshot();
+      for (const sl of slots) if (sl && sl.conn) send(sl.conn, snapFor(base, fighters.find(o => o.id === sl.id)));
+    }
     else if (evq.length > 120) evq.length = 120;
     if (state === "over" && !overSent) {
       overSent = true;
@@ -300,12 +310,12 @@ const Net = (() => {
   const START_BTN = { label: "START", x: 330, y: 545, w: 300, h: 50 };
   const CODE_BOX = { x: 330, y: 330, w: 300, h: 50 };
   function bg() {
-    ctx.fillStyle = "#0a1208"; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = "#0a1208"; ctx.fillRect(-OFFX, 0, RW, H);
     if (menuBg.complete && menuBg.naturalWidth) {
-      const s = Math.max(W / menuBg.naturalWidth, H / menuBg.naturalHeight), w = menuBg.naturalWidth * s, h = menuBg.naturalHeight * s;
-      ctx.drawImage(menuBg, (W - w) / 2, (H - h) / 2, w, h);
+      const s = Math.max(RW / menuBg.naturalWidth, H / menuBg.naturalHeight), w = menuBg.naturalWidth * s, h = menuBg.naturalHeight * s;
+      ctx.drawImage(menuBg, (RW - w) / 2 - OFFX, (H - h) / 2, w, h);
     }
-    ctx.fillStyle = "#000000b0"; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = "#000000b0"; ctx.fillRect(-OFFX, 0, RW, H);
   }
   function text(t, x, y, font, color, align = "center") {
     ctx.textAlign = align; ctx.textBaseline = "middle"; ctx.font = font; ctx.fillStyle = color; ctx.fillText(t, x, y);
@@ -391,7 +401,7 @@ const Net = (() => {
     ctx.textAlign = "left";
   }
   function drawOver() {
-    ctx.fillStyle = "#000c"; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = "#000c"; ctx.fillRect(-OFFX, 0, RW, H);
     const vs = online.mode === "versus";
     const rows = fighters.slice().sort((a, b) => (b.kills || 0) - (a.kills || 0));
     text(vs ? "TIME'S UP" : "GAME OVER", W / 2, 90, "bold 60px sans-serif", vs ? "#ffe27a" : "#ff5a5a");

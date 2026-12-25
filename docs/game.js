@@ -4,7 +4,9 @@
 
 const canvas = document.getElementById("game");
 const ctx = canvas.getContext("2d");
-const W = canvas.width, H = canvas.height;      // tamano de la camara (pantalla)
+const BW = 960;                                   // ancho base de los menus
+let W = canvas.width, RW = W, OFFX = 0;           // W = ancho de la camara (se adapta a la ventana); RW = ancho real; OFFX = margen para centrar los menus
+const H = canvas.height;
 const WW = 1536, WH = 960;                      // tamano del mapa (mas grande que la camara)
 const cam = { x: 0, y: 0 };                     // esquina superior izquierda de la camara en el mapa
 function updateCamera() {
@@ -405,10 +407,19 @@ const V_RANGE = 320, V_HALF = Math.PI, V_NEAR = 320, DRONE_SIGHT = 170;   // tu 
 const E_RANGE = 420, E_HALF = 0.78, E_NEAR = 60;
 const angDiff = (a, b) => Math.atan2(Math.sin(a - b), Math.cos(a - b));
 // distancia hasta el primer obstaculo que tapa la vista en esa direccion (max si no hay)
-function rayDist(ox, oy, ang, max) {
+// obstaculos que pueden tapar la vista dentro de 'range' desde (ox, oy) (asi cada rayo no recorre todo el mapa)
+function solidsNear(ox, oy, range) {
+  const out = [];
+  for (const s of world.solids) {
+    if (s.circle) { const R = (s.mr || s.r) + range; if (Math.abs(s.cx - ox) < R && Math.abs(s.cy - oy) < R) out.push(s); }
+    else if (s.x1 > ox - range && s.x0 < ox + range && s.y1 > oy - range && Math.min(s.y0, s.vy0 === undefined ? s.y0 : s.vy0) < oy + range) out.push(s);
+  }
+  return out;
+}
+function rayDist(ox, oy, ang, max, list) {
   const dx = Math.cos(ang), dy = Math.sin(ang);
   let best = max;
-  for (const s of world.solids) {
+  for (const s of (list || world.solids)) {
     if (s.circle) {
       const R = s.mr || s.r, fx = ox - s.cx, fy = oy - s.cy;
       const b = fx * dx + fy * dy, c = fx * fx + fy * fy - R * R;
@@ -453,9 +464,10 @@ function computeVis() { for (const e of enemies) e.vis = anyViewerSees(e.x, e.y)
 const bushAt = o => world.bushes.find(b => ((o.x - b.ex) / b.rx) ** 2 + ((o.y - b.ey) / b.ry) ** 2 < 1) || null;
 // poligono de lo que ve (ox, oy) mirando hacia "ang", cortado por los obstaculos
 function visPoly(ox, oy, ang, half, range, near) {
-  const pts = [], push = (a, lim) => { const d = rayDist(ox, oy, a, lim); pts.push([ox + Math.cos(a) * d, oy + Math.sin(a) * d]); };
+  const obs = solidsNear(ox, oy, range + 8);
+  const pts = [], push = (a, lim) => { const d = rayDist(ox, oy, a, lim, obs); pts.push([ox + Math.cos(a) * d, oy + Math.sin(a) * d]); };
   if (half >= Math.PI) {   // circulo completo: rayos en angulos fijos (no dependen de hacia donde apuntas, asi no tiembla)
-    const N = 360;
+    const N = 240;
     for (let i = 0; i < N; i++) push(Math.PI * 2 * i / N, range);
     return pts;
   }
@@ -1308,7 +1320,7 @@ function drawHUD2() {
   ctx.textAlign = "left";
 }
 function drawCenterText(lines, y0 = 190, step = 46) {
-  ctx.fillStyle = "#000c"; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = "#000c"; ctx.fillRect(-OFFX, 0, RW, H);
   ctx.textAlign = "center"; ctx.textBaseline = "middle";
   lines.forEach((l, i) => { ctx.font = l.font; ctx.fillStyle = l.color || "#fff"; ctx.fillText(l.text, W / 2, y0 + i * step); });
 }
@@ -1461,7 +1473,9 @@ function drawCardSet(set, sel) {
     ctx.fillStyle = on ? "#34542f" : hover ? "#2c4a2c" : "#1b2a1b"; rr(c.x, c.y, c.w, c.h, 14); ctx.fill();
     ctx.strokeStyle = on ? "#ffe27a" : hover ? "#bfae5a" : "#4a6a4a"; ctx.lineWidth = on ? 4 : 3; rr(c.x, c.y, c.w, c.h, 14); ctx.stroke();
     const cx = c.x + c.w / 2;
-    drawCardChar(c.id, cx, c.y + (big ? 120 : 48), big ? 2.2 : 0.95);
+    ctx.save(); rr(c.x + 2, c.y + 2, c.w - 4, c.h - 4, 12); ctx.clip();   // el arma nunca sale de la tarjeta
+    drawCardChar(c.id, cx - (big ? 12 : 6), c.y + (big ? 118 : 50), big ? 1.35 : 0.8);
+    ctx.restore();
     ctx.textAlign = "center"; ctx.textBaseline = "middle";
     ctx.fillStyle = "#fff"; ctx.font = "bold " + (big ? (c.name.length > 10 ? 17 : 26) : (c.name.length > 10 ? 14 : 18)) + "px sans-serif";
     ctx.fillText(c.name, cx, c.y + c.h - (big ? 52 : 26));
@@ -1488,16 +1502,16 @@ function drawWarMenu() {
   const t = performance.now() / 1000;
   if (menuBg.complete && menuBg.naturalWidth) {
     // la imagen es vertical: se escala para cubrir todo y se recorta el centro
-    const s = Math.max(W / menuBg.naturalWidth, H / menuBg.naturalHeight);
+    const s = Math.max(RW / menuBg.naturalWidth, H / menuBg.naturalHeight);
     const w = menuBg.naturalWidth * s, h = menuBg.naturalHeight * s;
-    ctx.fillStyle = "#000"; ctx.fillRect(0, 0, W, H);
-    ctx.drawImage(menuBg, (W - w) / 2, (H - h) / 2, w, h);
-    ctx.fillStyle = "#00000066"; ctx.fillRect(0, 0, W, H);   // oscurece un poco para leer el texto
-  } else { ctx.fillStyle = "#0a1208"; ctx.fillRect(0, 0, W, H); }
+    ctx.fillStyle = "#000"; ctx.fillRect(-OFFX, 0, RW, H);
+    ctx.drawImage(menuBg, (RW - w) / 2 - OFFX, (H - h) / 2, w, h);
+    ctx.fillStyle = "#00000066"; ctx.fillRect(-OFFX, 0, RW, H);   // oscurece un poco para leer el texto
+  } else { ctx.fillStyle = "#0a1208"; ctx.fillRect(-OFFX, 0, RW, H); }
   // Franjas de peligro arriba y abajo (se mueven despacio)
   for (const y of [0, H - 18]) {
-    ctx.save(); ctx.beginPath(); ctx.rect(0, y, W, 18); ctx.clip();
-    for (let x = -40 + ((t * 20) % 40); x < W + 40; x += 40) {
+    ctx.save(); ctx.beginPath(); ctx.rect(-OFFX, y, RW, 18); ctx.clip();
+    for (let x = -OFFX - 40 + ((t * 20) % 40); x < RW + 40; x += 40) {
       ctx.fillStyle = "#e6b800"; ctx.beginPath();
       ctx.moveTo(x, y + 18); ctx.lineTo(x + 20, y + 18); ctx.lineTo(x + 38, y); ctx.lineTo(x + 18, y); ctx.fill();
     }
@@ -1582,10 +1596,11 @@ function fighterShown(o) {
   return !o.hidden || Math.hypot(o.x - player.x, o.y - player.y) < 60;
 }
 // Niebla: lo que no ve ningun jugador queda oscuro (cada jugador tiene su propio cono)
-const fogCv = document.createElement("canvas"); fogCv.width = W; fogCv.height = H;
+const fogCv = document.createElement("canvas"); fogCv.width = Math.ceil(W / 2); fogCv.height = Math.ceil(H / 2);   // media resolucion: es mas rapido y se ve suave sin desenfoque
 const fogX = fogCv.getContext("2d");
 function drawFog() {
   const cx = Math.round(cam.x), cy = Math.round(cam.y);
+  fogX.setTransform(0.5, 0, 0, 0.5, 0, 0);
   fogX.globalCompositeOperation = "source-over";
   fogX.clearRect(0, 0, W, H);
   fogX.fillStyle = "rgba(3,5,9,0.9)"; fogX.fillRect(0, 0, W, H);
@@ -1605,7 +1620,7 @@ function drawFog() {
       fogX.fillStyle = g2; fogX.beginPath(); fogX.arc(dx, dy, DRONE_SIGHT, 0, 7); fogX.fill();
     }
   }
-  ctx.save(); ctx.filter = "blur(4px)"; ctx.drawImage(fogCv, -8, -8, W + 16, H + 16); ctx.restore();
+  ctx.imageSmoothingEnabled = true; ctx.drawImage(fogCv, 0, 0, fogCv.width, fogCv.height, -4, -4, W + 8, H + 8);
 }
 function drawCrosshair() {
   ctx.strokeStyle = "#fff"; ctx.lineWidth = 2;
@@ -1632,6 +1647,7 @@ function loop(now) {
   }
   if (state !== "play") {
     if (!live) { if (player && !(state === "online" || state === "lobby")) draw(); else drawGround(); }
+    const realW = W; W = BW; ctx.save(); ctx.translate(OFFX, 0);   // menus: centrados en el ancho base
     if (state === "online" || state === "lobby") {
       Net.drawScreen();
     } else if (state === "menu") {
@@ -1660,6 +1676,7 @@ function loop(now) {
       { text: "Best score: " + best, font: "20px sans-serif", color: "#ccc" },
       { text: "Click to choose a character", font: "bold 26px sans-serif", color: "#ffe27a" },
     ]);
+    ctx.restore(); W = realW;
   }
   requestAnimationFrame(loop);
 }
@@ -1684,7 +1701,7 @@ function setMouse(ev) {
     mouse.x = Math.max(0, Math.min(W, mouse.x + (ev.movementX || 0) * (W / r.width) * m));
     mouse.y = Math.max(0, Math.min(H, mouse.y + (ev.movementY || 0) * (H / r.height) * m));
   } else {
-    mouse.x = (ev.clientX - r.left) * (W / r.width);
+    mouse.x = (ev.clientX - r.left) * (W / r.width) - (state === "play" ? 0 : OFFX);
     mouse.y = (ev.clientY - r.top) * (H / r.height);
   }
 }
@@ -1773,6 +1790,12 @@ window.addEventListener("keyup", ev => { keys[keyName(ev)] = false; });
 
 // Escalar el juego para llenar la ventana / pantalla completa (mantiene la proporcion)
 function fitCanvas() {
+  // el lienzo se ensancha segun la forma de la ventana (asi no quedan bandas negras a los lados)
+  const nw = Math.max(BW, Math.min(1500, Math.round(H * window.innerWidth / window.innerHeight)));
+  if (nw !== canvas.width) {
+    canvas.width = nw; W = RW = nw; OFFX = Math.round((nw - BW) / 2);
+    fogCv.width = Math.ceil(nw / 2);
+  }
   const s = Math.min(window.innerWidth / W, window.innerHeight / H);
   canvas.style.width = Math.floor(W * s) + "px";
   canvas.style.height = Math.floor(H * s) + "px";
@@ -1780,5 +1803,6 @@ function fitCanvas() {
 window.addEventListener("resize", fitCanvas);
 fitCanvas();
 
-requestAnimationFrame(loop);
+// arranca cuando todos los scripts (net.js) ya cargaron; si no, el primer fotograma podia fallar y congelar el juego
+if (document.readyState === "complete") requestAnimationFrame(loop); else window.addEventListener("load", () => requestAnimationFrame(loop));
 
