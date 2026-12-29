@@ -28,18 +28,18 @@ const TouchUI = (() => {
     devBtn.textContent = on ? "📱 Phone · change" : "🖥 Computer · change";
     chooser.style.display = "none";
     release();
-    if (on) twoPlayer = false;
   }
   chooser.querySelectorAll("button").forEach(b => {
     if ((b.dataset.d === "phone") === looksPhone) b.classList.add("sel");
-    b.onclick = () => {
-      setDevice(b.dataset.d);
+    b.onclick = () => choose(b.dataset.d);
+  });
+  function choose(d) {
+      setDevice(d);
       if (on) try {   // pantalla completa y horizontal (si el navegador lo permite)
         const p = document.documentElement.requestFullscreen && document.documentElement.requestFullscreen();
         if (p) p.then(() => screen.orientation && screen.orientation.lock && screen.orientation.lock("landscape")).catch(() => {});
       } catch (e) {}
-    };
-  });
+  }
   devBtn.onclick = () => { chooser.style.display = "flex"; };
   codeBtn.onclick = () => {
     const c = (window.prompt("Room code (4 letters)") || "").replace(/[^a-z]/gi, "").slice(0, 4);
@@ -186,5 +186,5 @@ const TouchUI = (() => {
     }
     ctx.restore();
   }
-  return { get on() { return on; }, frame, draw, setDevice };
+  return { get on() { return on; }, frame, draw, setDevice, choose };
 })();

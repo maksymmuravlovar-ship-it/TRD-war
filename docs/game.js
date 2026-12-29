@@ -1848,6 +1848,8 @@ function drawControls() {
   ctx.fillText("Click a box, then press the new key · Esc = cancel · a key already in use swaps with its owner · 1-4 = hotbar slots (P1)", W / 2, 548);
   drawButton(CTRL_RESET, 18); drawButton(CTRL_BACK, 18);
 }
+const DEVICE_BTN = { label: "", x: 280, y: 126, w: 400, h: 34 };   // jugar en PC o en movil
+const canSwitchDevice = () => typeof TouchUI !== "undefined" && (settingsBack === "menu" || !p2);   // en una partida de 2 jugadores no
 const BACK_BTN = { label: "Back", x: 330, y: 514, w: 300, h: 50 };
 const SLIDERS = [
   { id: "volume", label: "Sound volume", min: 0, max: 100, x: 280, y: 215, w: 400 },
@@ -1868,6 +1870,7 @@ function setSliderFromMouse(s) {
 }
 function drawSettings() {
   drawCenterText([{ text: "SETTINGS", font: "bold 54px sans-serif", color: "#3ddc55" }], 90);
+  if (canSwitchDevice()) { DEVICE_BTN.label = "Playing on: " + (TouchUI.on ? "PHONE / TABLET" : "COMPUTER") + "  ⇄"; drawButton(DEVICE_BTN, 18); }
   for (const s of SLIDERS) {
     const v = settings[s.id], f = (v - s.min) / (s.max - s.min);
     ctx.textAlign = "left"; ctx.textBaseline = "middle";
@@ -2264,6 +2267,7 @@ canvas.addEventListener("mousedown", ev => {
     const s = SLIDERS.find(s => Math.abs(mouse.x - (s.x + s.w / 2)) <= s.w / 2 + 16 && Math.abs(mouse.y - s.y) <= 24);
     if (s) { dragSlider = s; setSliderFromMouse(s); }
     else if (THEME_RECTS.find(inRect)) { settings.invTheme = THEME_RECTS.find(inRect).i; saveSettings(); }
+    else if (canSwitchDevice() && inRect(DEVICE_BTN)) TouchUI.choose(TouchUI.on ? "pc" : "phone");
     else if (inRect(CONTROLS_BTN)) { saveSettings(); state = "controls"; rebinding = null; }
     else if (inRect(BACK_BTN)) { saveSettings(); state = settingsBack; }
     return;
