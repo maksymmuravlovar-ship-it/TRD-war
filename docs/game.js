@@ -66,6 +66,7 @@ const MISSIONS = {
   m1: { n: 1, title: "FOREST AMBUSH", sub: "Forest Ambush", map: "forest", mapName: "the Forest", day: true, kills: 50, time: 300 },
   m2: { n: 2, title: "NIGHT WAR ZONE", sub: "Night War Zone", map: "war", mapName: "the War Zone", day: false, kills: 70, time: 360 },
 };
+const EAT_TIME = 2;   // segundos que se tarda en comer
 const MED_HEAL = 25, MED_TIME = 5;   // cuanto cura cada botiquin y cuantos segundos tarda en usarse
 // ---- Inventario: 20 huecos por jugador. 0-3 = hotbar (teclas 1-4), 4-19 = mochila. Objetos: "medkit", "drone" (hueco 0 del operador, fijo) ----
 const INV_SIZE = 20;
@@ -175,7 +176,7 @@ function takeGun(f, p, say) {
 // lo que suelta un enemigo al morir
 function dropLoot(e) {
   const add = (o, dx, dy) => { const p = Object.assign({ x: e.x + dx, y: e.y + dy, t: 25 }, o); resolveSolids(p, 14); pickups.push(p); };
-  const w = e.type === "rifle" ? 0 : e.type === "shotgun" ? 3 : -1;   // solo los armados dejan arma y municion
+  const w = e.type === "rifle" ? 0 : e.type === "shotgun" ? 3 : e.type === "mp5" ? 2 : -1;   // solo los armados dejan arma y municion
   if (w >= 0) { add({ kind: "gun", w, ammo: MAG_BY_WEAPON[w] }, -22, 0); add({ kind: "ammo", w }, 22, 6); }
   if (Math.random() < 0.25) add({ kind: Math.random() < 0.5 ? "snickers" : "apple" }, 0, 24);
   // en 2 jugadores los botiquines los pone el medico (salvo en la Mision 1)
@@ -684,7 +685,7 @@ function setupCreative() {
   world.bushes = world.bushes.filter(b => !clear(b.it.x, b.it.y));
   world.solids = world.solids.filter(o => o.circle ? !clear(o.cx, o.cy) : !clear((o.x0 + o.x1) / 2, o.y1));
   // un enemigo de cada tipo, delante y quietos
-  dummies = ["grunt", "runner", "tank", "rifle", "shotgun"].map((type, i) => ({ type, x: cx + 230, y: cy - 170 + i * 80, ref: null, wait: 0 }));
+  dummies = ["grunt", "runner", "tank", "rifle", "shotgun", "mp5"].map((type, i) => ({ type, x: cx + 230, y: cy - 170 + i * 68, ref: null, wait: 0 }));
   // todas las armas, su municion, comida y botiquin en el suelo
   const at = (dx, dy, o) => ({ spec: Object.assign({ x: cx + dx, y: cy + dy, t: 1e9 }, o), ref: null, wait: 0 });
   station = [];
@@ -734,15 +735,15 @@ function spawnEnemy() {
   if (wave >= 5 && roll < 0.10) type = "tank";
   else if (wave >= 3 && roll < 0.20) type = "runner";
   else if (wave >= 2 && roll < 0.38) type = "shotgun";
-  else if (roll < (wave === 1 ? 0.35 : 0.58)) type = "rifle";
+  else if (roll < (wave === 1 ? 0.35 : 0.58)) type = wave >= 2 && Math.random() < 0.35 ? "mp5" : "rifle";
   const base = 2 + Math.floor(wave / 3);
   const hp = type === "tank" ? 8 + wave : type === "runner" ? 1 + Math.floor(wave / 4) : type === "shotgun" ? base + 1 : base;
   enemies.push({
     id: enemyIdSeq++, x, y, type, hp, maxHp: hp, cd: 0, hit: 0,
     r: type === "tank" ? 19 : 13,
-    speed: type === "tank" ? 55 : type === "runner" ? 150 + wave * 3 : type === "rifle" ? 60 : type === "shotgun" ? 75 : 70 + wave * 4,
+    speed: type === "tank" ? 55 : type === "runner" ? 150 + wave * 3 : type === "rifle" ? 60 : type === "shotgun" ? 75 : type === "mp5" ? 80 : 70 + wave * 4,
     dmg: type === "tank" ? 18 : 10,
-    keep: type === "rifle" ? 260 : type === "shotgun" ? 120 : 0,   // distancia a la que se detiene para disparar
+    keep: type === "rifle" ? 260 : type === "shotgun" ? 120 : type === "mp5" ? 200 : 0,   // distancia a la que se detiene para disparar
     fireCd: 0.8 + Math.random() * 1.5, vis: false,
   });
   // no saben donde estas: empiezan deambulando y solo van a por ti si te ven en su campo de vision
@@ -751,16 +752,16 @@ function spawnEnemy() {
 
 // Disparo de los enemigos
 function enemyShoot(e, ang) {
-  const shotgun = e.type === "shotgun";
+  const shotgun = e.type === "shotgun", mp5 = e.type === "mp5";
   const n = shotgun ? 5 : 1;
   const tipX = e.x + Math.cos(ang) * 34, tipY = e.y - 9 + Math.sin(ang) * 34;
   for (let i = 0; i < n; i++) {
     const a = ang + (Math.random() - 0.5) * (shotgun ? 0.55 : 0.08);
     const sp = shotgun ? 300 : 330;
-    enemyBullets.push({ x: tipX, y: tipY, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, dmg: shotgun ? 5 : 8, life: shotgun ? 0.55 : 2 });
+    enemyBullets.push({ x: tipX, y: tipY, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, dmg: shotgun || mp5 ? 5 : 8, life: shotgun ? 0.55 : 2 });
   }
   puff(tipX, tipY, "#ffd9a0", 3);
-  if (shotgun) Sfx.shotgun(); else Sfx.enemyGun();
+  if (shotgun) Sfx.shotgun(); else if (mp5) Sfx.silenced(); else Sfx.enemyGun();
   if (Math.hypot(player.x - e.x, player.y - e.y) < 450) Sfx.whiz();
 }
 
@@ -871,6 +872,7 @@ function moveFighter(o, dx, dy, dt, clampView, noDrone) {
 }
 // Ataque: pala/cuchillo (melee) o arma de fuego con cargador
 function fighterAttack(o, fire, reload, dt) {
+  if (o.healT > 0) fire = false;   // comiendo o curandose no se ataca
   o.shotTimer -= dt;
   o.swingT = Math.max(0, o.swingT - dt);
   if (o.drone) return;
@@ -1041,7 +1043,7 @@ function update(dt) {
       const onScreen = Math.abs(e.x - T.x) < W / 2 && Math.abs(e.y - T.y) < H / 2;   // solo disparan dentro de la pantalla de su objetivo
       if (e.fireCd <= 0 && sees && onScreen && dReal < e.keep + 160 && !segBlocked(e.x, e.y - 9, T.x, T.y - 9)) {
         enemyShoot(e, Math.atan2(T.y - 9 - (e.y - 9), T.x - e.x));
-        e.fireCd = (e.type === "shotgun" ? 2.3 : 1.7) + Math.random() * 0.5;
+        e.fireCd = (e.type === "shotgun" ? 2.3 : e.type === "mp5" ? 0.9 : 1.7) + Math.random() * 0.5;
       }
     }
     if (sees && dReal < T.r + e.r && e.cd <= 0) {
@@ -1071,7 +1073,7 @@ function update(dt) {
   }
   // Muertes
   for (const e of enemies) if (e.hp <= 0) {
-    kills++; score += e.type === "tank" ? 50 : e.type === "shotgun" ? 25 : e.type === "rifle" ? 20 : e.type === "runner" ? 15 : 10;
+    kills++; score += e.type === "tank" ? 50 : e.type === "shotgun" ? 25 : e.type === "rifle" || e.type === "mp5" ? 20 : e.type === "runner" ? 15 : 10;
     puff(e.x, e.y, "#9aa38a", 14); Sfx.die();
     if (kills % 10 === 0) float(e.x, e.y - 20, "не надо!", "#7dff7d");
     else float(e.x, e.y - 30, pickLine(DEATH_LINES), "#ffd9a0");
@@ -1079,14 +1081,15 @@ function update(dt) {
   }
   enemies = enemies.filter(e => e.hp > 0);
 
-  // Botiquines del suelo: solo caducan (se recogen pulsando la tecla de recoger)
-  for (const p of pickups) { p.t -= dt; if (p.noT > 0) p.noT -= dt; }
+  // Objetos del suelo: se quedan hasta que alguien los recoge con la tecla
+  for (const p of pickups) if (p.noT > 0) p.noT -= dt;   // no caducan: t = 0 solo al recogerlos
   // Curacion en curso: el botiquin tarda MED_TIME segundos y cura poco a poco
   for (const f of fighters) if (f.healT > 0) {
     if (f.dead) { f.healT = 0; continue; }
     const d = Math.min(dt, f.healT); f.healT -= d;
-    f.hp = Math.min(f.maxHp, f.hp + MED_HEAL * d / MED_TIME);
-    if (f.healT <= 0) float(f.x, f.y - 45, "Healed!", "#7dff8a");
+    const it = f.healIt || "medkit";
+    f.hp = Math.min(f.maxHp, f.hp + (FOOD[it] ? FOOD[it].heal : MED_HEAL) * d / useTime(it));
+    if (f.healT <= 0) float(f.x, f.y - 45, FOOD[it] ? "Yum!" : "Healed!", "#7dff8a");
   }
   pickups = pickups.filter(p => p.t > 0);
 
@@ -1170,14 +1173,11 @@ function useMedkit(f, idx = -1) {
   let i = idx >= 0 ? idx : f.inv.indexOf("medkit");
   if (i < 0) i = f.inv.findIndex(x => FOOD[x]);   // sin botiquines, la tecla se come lo que haya
   const it = f.inv[i];
-  if (FOOD[it]) {   // la comida cura al instante
-    f.inv[i] = null; f.hp = Math.min(f.maxHp, f.hp + FOOD[it].heal);
-    float(f.x, f.y - 45, "+" + FOOD[it].heal + " " + FOOD[it].name, "#7dff8a");
-  } else if (it === "medkit" && !(f.healT > 0)) {
-    f.inv[i] = null; f.healT = MED_TIME;   // empieza la curacion (5 s, te mueves mas lento)
-    float(f.x, f.y - 45, "Healing...", "#7dff8a");
-  }
+  if (f.healT > 0 || (it !== "medkit" && !FOOD[it])) return;   // de uno en uno
+  f.inv[i] = null; f.healIt = it; f.healT = useTime(it);   // mientras dura te mueves mas lento y no puedes atacar
+  float(f.x, f.y - 45, FOOD[it] ? "Eating..." : "Healing...", "#7dff8a");
 }
+const useTime = it => FOOD[it] ? EAT_TIME : MED_TIME;
 // Habilidad especial: dron (operador) o medkit (medico)
 function special(o) {
   if ((state !== "play" && !online) || o.dead) return;
@@ -1191,6 +1191,7 @@ function opSpace(o) {
   if (!o || o.dead || (state !== "play" && !online)) return;
   const d = o.drone;
   if (d) { if (d.age > 0.5) { droneBlast(d.x, d.y, o); o.drone = null; } }   // 2a pulsacion: detonar
+  else if (o.healT > 0) return;
   else if (o.cd <= 0 && o.drones <= 0) { o.cd = 1; float(o.x, o.y - 45, "No drones left", "#ffd27a"); }
   else if (o.cd <= 0) {
     o.drones--;
@@ -1529,7 +1530,7 @@ function drawEnemy(e) {
   const ang = Math.atan2(T.y - e.y, T.x - e.x);
   const pal = e.type === "tank" ? PAL_TANK : e.type === "runner" ? PAL_RUNNER : PAL_ENEMY;
   // Armas: rifle -> fusil, shotgun -> escopeta, el resto va sin arma
-  const gun = e.type === "rifle" ? 3 : e.type === "shotgun" ? 2 : -1;
+  const gun = e.type === "rifle" ? 3 : e.type === "shotgun" ? 2 : e.type === "mp5" ? 8 : -1;
   drawHuman(e.x, e.y, {
     facing: Math.cos(ang) >= 0 ? 1 : -1, walk: e.walk || 0, moving: e.moving !== false,
     angle: gun < 0 ? (Math.cos(ang) >= 0 ? 0.5 : Math.PI - 0.5) : ang, gun, kind: "enemy", scale: e.type === "tank" ? 1.3 : 1,
@@ -1566,7 +1567,14 @@ function drawHUD() {
     ctx.font = "bold 13px sans-serif"; ctx.fillStyle = "#7ad0ff";
     ctx.fillText("CREATIVE · H = lose " + CREATIVE_HURT + " HP · Esc = change character", W / 2, 21);
   }
-  const M = MISSIONS[mission];
+  const M = MISSIONS[mission], freeRun = mission === "free" && !isVersus();
+  if (freeRun) {   // free play: mismo panel, sin limite
+    ctx.textAlign = "center"; ctx.textBaseline = "top";
+    ctx.fillStyle = "#000a"; ctx.fillRect(W / 2 - 190, 8, 380, 46);
+    ctx.font = "bold 12px sans-serif"; ctx.fillStyle = "#ffe27a"; ctx.fillText("FREE PLAY", W / 2, 11);
+    ctx.font = "bold 15px sans-serif"; ctx.fillStyle = "#fff";
+    ctx.fillText("Kills " + kills, W / 2 - 85, 30); ctx.fillText("Time " + fmtTime(playTime), W / 2 + 80, 30);
+  }
   if (M) {   // objetivos de la mision
     const okK = kills >= M.kills, okT = playTime >= M.time;
     ctx.textAlign = "center"; ctx.textBaseline = "top";
@@ -1578,8 +1586,8 @@ function drawHUD() {
   }
   ctx.textBaseline = "top"; ctx.textAlign = "left"; ctx.fillStyle = "#fff";
   ctx.font = "bold 16px sans-serif";
-  ctx.fillText(isVersus() ? "Kills " + (player.kills || 0) + "   Deaths " + (player.deaths || 0) : "Kills " + kills + "   Score " + score, 10, 10);
-  if (player.hidden) { ctx.fillStyle = "#9cff9c"; ctx.fillText("HIDDEN", 10, 32); }
+  if (!M && !freeRun) ctx.fillText(isVersus() ? "Kills " + (player.kills || 0) + "   Deaths " + (player.deaths || 0) : "Kills " + kills + "   Score " + score, 10, 10);
+  if (player.hidden) { ctx.fillStyle = "#9cff9c"; ctx.fillText("HIDDEN", 10, M || freeRun ? 10 : 32); }
   drawHotbarHUD(player, "left", "#d33", (p2 ? "P1 " : "") + "Health", b1, true);
 }
 
@@ -1662,7 +1670,7 @@ function drawHotbarHUD(f, side, barCol, label, bnd, numbers) {
 }
 // animacion de curacion: aura verde, cruces que suben y anillo de progreso con el botiquin encima
 function drawHealFx(o) {
-  const t = performance.now() / 1000, pr = 1 - o.healT / MED_TIME;
+  const t = performance.now() / 1000, it = o.healIt || "medkit", pr = 1 - o.healT / useTime(it);
   ctx.save();
   ctx.globalAlpha = 0.25 + 0.15 * Math.sin(t * 6);
   ctx.fillStyle = "#5dff7a"; ctx.beginPath(); ctx.ellipse(o.x, o.y + 6, 22, 9, 0, 0, 7); ctx.fill();
@@ -1677,7 +1685,7 @@ function drawHealFx(o) {
   ctx.fillStyle = "#000c"; ctx.beginPath(); ctx.arc(cx, cy, 17, 0, 7); ctx.fill();
   ctx.strokeStyle = "#ffffff33"; ctx.lineWidth = 4; ctx.beginPath(); ctx.arc(cx, cy, 14, 0, 7); ctx.stroke();
   ctx.strokeStyle = "#7dff8a"; ctx.lineWidth = 4; ctx.beginPath(); ctx.arc(cx, cy, 14, -Math.PI / 2, -Math.PI / 2 + pr * Math.PI * 2); ctx.stroke();
-  drawItemIcon("medkit", cx, cy, 16);
+  drawItemIcon(it, cx, cy, 16);
   ctx.restore();
 }
 function drawAmmoBox(w, cx, cy, s) {
@@ -1782,6 +1790,14 @@ const BUTTONS = [
   { id: "settings", label: "Settings", x: 330, y: 322, w: 300, h: 56 },
   { id: "quit", label: "Quit to title", x: 330, y: 388, w: 300, h: 56 },
 ];
+// boton de la pantalla final: es la unica forma de salir
+const EXIT_BTN = { x: 370, y: 440, w: 220, h: 56 };
+function drawExitBtn() {
+  const b = EXIT_BTN, hover = inRect(b);
+  ctx.fillStyle = hover ? "#6a2a2a" : "#3a1a1a"; rr(b.x, b.y, b.w, b.h, 12); ctx.fill();
+  ctx.strokeStyle = hover ? "#ffe27a" : "#b05a5a"; ctx.lineWidth = 3; rr(b.x, b.y, b.w, b.h, 12); ctx.stroke();
+  ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillStyle = "#fff"; ctx.font = "bold 26px sans-serif"; ctx.fillText("EXIT", b.x + b.w / 2, b.y + b.h / 2);
+}
 // Pantalla de opciones
 const SETTINGS_BTN = { label: "Settings", x: 800, y: 52, w: 140, h: 40 };   // boton en el menu principal
 const MODE1_BTN = { label: "1 Player", x: 20, y: 52, w: 130, h: 40 };    // botones de modo: 1 jugador / 2 jugadores
@@ -2198,14 +2214,15 @@ function loop(now) {
       drawCards(true);
     } else if (online) { Net.drawOver(); }
     else drawCenterText([
-      missionWon ? { text: "MISSION COMPLETE!", font: "bold 60px sans-serif", color: "#3ddc55" }
-        : { text: MISSIONS[mission] ? "MISSION FAILED" : "GAME OVER", font: "bold 60px sans-serif", color: "#ff5a5a" },
-      { text: "Time " + Math.floor(playTime / 60) + ":" + String(Math.floor(playTime % 60)).padStart(2, "0") + " · Kills " + kills + " · Score " + score, font: "bold 28px sans-serif" },
-      { text: "Best score: " + best, font: "20px sans-serif", color: "#ccc" },
-      { text: "Click to go back to the menu", font: "bold 26px sans-serif", color: "#ffe27a" },
+      missionWon ? { text: "YOU WON", font: "bold 60px sans-serif", color: "#3ddc55" }
+        : { text: "YOU DIED", font: "bold 60px sans-serif", color: "#ff5a5a" },
+      { text: "Time " + Math.floor(playTime / 60) + ":" + String(Math.floor(playTime % 60)).padStart(2, "0") + " · Kills " + kills + (MISSIONS[mission] ? "" : " · Score " + score), font: "bold 28px sans-serif" },
+      { text: MISSIONS[mission] ? "" : "Best score: " + best, font: "20px sans-serif", color: "#ccc" },
     ]);
+    if (state === "over" && !online) drawExitBtn();
     ctx.restore(); W = realW;
   }
+  if (state === "over" && document.pointerLockElement) document.exitPointerLock();
   requestAnimationFrame(loop);
 }
 
@@ -2237,7 +2254,7 @@ canvas.addEventListener("mousemove", ev => { setMouse(ev); if (dragSlider) setSl
 canvas.addEventListener("mousedown", ev => {
   setMouse(ev);
   if (invOpen) { invClick(ev); return; }
-  if (state === "over") { if (online) Net.leave(); state = "menu"; return; }
+  if (state === "over") { if (inRect(EXIT_BTN)) { if (online) Net.leave(); state = "menu"; } return; }
   if (state === "online" || state === "lobby") { Net.click(); return; }
   if (state === "settings") {
     const s = SLIDERS.find(s => Math.abs(mouse.x - (s.x + s.w / 2)) <= s.w / 2 + 16 && Math.abs(mouse.y - s.y) <= 24);
