@@ -104,7 +104,7 @@ const Net = (() => {
   function startMatch() {
     if (!online || online.role !== "host") return;
     online = { role: "host", mode, myId: 0 };
-    netHost = true; twoPlayer = false; selected = slots[0].c; mission = mode === "m1" ? "m1" : "free";   // la sala puede ser de la Mision 1
+    netHost = true; twoPlayer = false; selected = slots[0].c; mission = MISSIONS[mode] ? mode : "free";   // la sala puede ser de una mision
     reset();
     player.name = nameOf(0); player.col = COLORS[0];
     for (const s of slots) if (s && s.id > 0) {
@@ -139,9 +139,9 @@ const Net = (() => {
       t: "s", pt: Math.floor(playTime), k: kills, sc: score, vt: Math.ceil(vsTime),
       f: fighters.map(o => ({
         i: o.id, x: r(o.x), y: r(o.y), a: +o.angle.toFixed(2), hp: Math.ceil(o.hp), mh: o.maxHp, d: o.dead ? 1 : 0, h: o.hurt > 0 ? 1 : 0,
-        mv: o.moving ? 1 : 0, sw: o.swingT > 0 ? +o.swingT.toFixed(2) : 0, c: o.char, wi: o.weaponIdx, am: o.ammo, mg: o.mags, dn: o.drones, fs: o.fists ? 1 : 0, hg: o.hasGun ? 1 : 0, rl: o.reloadT > 0 ? 1 : 0,
+        mv: o.moving ? 1 : 0, sw: o.swingT > 0 ? +o.swingT.toFixed(2) : 0, c: o.char, wi: o.weaponIdx, am: o.ammo, dn: o.drones, fs: o.fists ? 1 : 0, hg: o.hasGun ? 1 : 0, rl: o.reloadT > 0 ? 1 : 0,
         cd: +o.cd.toFixed(1), dr: o.drone ? [r(o.drone.x), r(o.drone.y), +o.drone.t.toFixed(1), +o.drone.age.toFixed(1)] : 0,
-        rt: Math.ceil(o.rt || 0), k: o.kills || 0, de: o.deaths || 0, ht: +(o.healT || 0).toFixed(1), iv: o.inv.map(x => x === "medkit" ? "m" : x === "drone" ? "d" : x === "snickers" ? "s" : x === "apple" ? "a" : "-").join(""),
+        rt: Math.ceil(o.rt || 0), k: o.kills || 0, de: o.deaths || 0, ht: +(o.healT || 0).toFixed(1), iv: o.inv.map(x => x === "medkit" ? "m" : x === "drone" ? "d" : x === "snickers" ? "s" : x === "apple" ? "a" : isAmmo(x) ? x.slice(4) : "-").join(""),
       })),
       e: enemies.map(e => [e.id, r(e.x), r(e.y), e.type, Math.ceil(e.hp), e.maxHp, e.moving === false ? 0 : 1, e.hit > 0 ? 1 : 0, e.tgt ? e.tgt.id : -1]),
       b: bullets.map(b => [r(b.x), r(b.y), r(b.vx), r(b.vy)]),
@@ -204,7 +204,7 @@ const Net = (() => {
   }
   function startClient(m) {
     online = { role: "client", mode: m.mode, myId };
-    netHost = false; twoPlayer = false; p2 = null; mission = m.mode === "m1" ? "m1" : "free"; missionWon = false;
+    netHost = false; twoPlayer = false; p2 = null; mission = MISSIONS[m.mode] ? m.mode : "free"; missionWon = false;
     biomeId = m.biome; biome = BIOMES[biomeId]; daytime = !!m.day;
     groundCv = biome.gen ? makeGroundCanvas(biome.gen) : grassImg; medkitImg = getImg(biome.med); biomeBanner = 3;
     world = { items: m.items.map(a => ({ name: a[0], im: getImg(a[0]), x: a[1], y: a[2], w: a[3], h: a[4], kind: a[5] })), solids: m.solids, bushes: [] };
@@ -230,11 +230,11 @@ const Net = (() => {
       ids.add(a.i);
       const wasDead = o.dead;
       if (o === player && a.hp < o.hp) shake = Math.max(shake, 5);
-      o.hp = a.hp; o.maxHp = a.mh; o.dead = !!a.d; o.hurt = a.h ? 0.2 : 0; o.swingT = a.sw; o.weaponIdx = a.wi; o.ammo = a.am; o.mags = a.mg; o.drones = a.dn; o.fists = !!a.fs; o.hasGun = !!a.hg; o.reloadT = a.rl ? 1 : 0;
+      o.hp = a.hp; o.maxHp = a.mh; o.dead = !!a.d; o.hurt = a.h ? 0.2 : 0; o.swingT = a.sw; o.weaponIdx = a.wi; o.ammo = a.am; o.drones = a.dn; o.fists = !!a.fs; o.hasGun = !!a.hg; o.reloadT = a.rl ? 1 : 0;
       o.cd = a.cd; o.rt = a.rt; o.kills = a.k; o.deaths = a.de; o.speed = (CHAR_STATS[a.c] || CHAR_STATS.sergiy).speed;
       if (o.char !== a.c) o.char = a.c;
       o.healT = a.ht || 0;
-      if (a.iv) o.inv = Array.from(a.iv, c => c === "m" ? "medkit" : c === "d" ? "drone" : c === "s" ? "snickers" : c === "a" ? "apple" : null);
+      if (a.iv) o.inv = Array.from(a.iv, c => c === "m" ? "medkit" : c === "d" ? "drone" : c === "s" ? "snickers" : c === "a" ? "apple" : c >= "0" && c <= "3" ? "ammo" + c : null);
       o.drone = a.dr ? { x: a.dr[0], y: a.dr[1], t: a.dr[2], age: a.dr[3], rot: (o.drone ? o.drone.rot : 0) + 20 } : null;
       if (o === player) {
         if (o.dead || wasDead || Math.hypot(a.x - o.x, a.y - o.y) > 250) { o.x = a.x; o.y = a.y; }   // al reaparecer o si hay mucha diferencia, se acepta la posicion del anfitrion
@@ -306,7 +306,8 @@ const Net = (() => {
   // ---------- pantallas ----------
   const BTN = {
     hostCoop: { label: "Host room · Co-op", x: 330, y: 108, w: 300, h: 54 },
-    hostM1: { label: "Host room · Mission 1", x: 330, y: 170, w: 300, h: 54 },
+    hostM1: { label: "Mission 1", x: 330, y: 170, w: 145, h: 54 },
+    hostM2: { label: "Mission 2", x: 485, y: 170, w: 145, h: 54 },
     hostVs: { label: "Host room · Versus", x: 330, y: 232, w: 300, h: 54 },
     join: { label: "Join", x: 640, y: 346, w: 120, h: 50 },
     back: { label: "Back", x: 330, y: 500, w: 300, h: 54 },
@@ -328,8 +329,8 @@ const Net = (() => {
   function drawOnline() {
     bg();
     text("ONLINE", W / 2, 70, "bold 54px Impact, sans-serif", "#3ddc55");
-    drawButton(BTN.hostCoop, 22); drawButton(BTN.hostM1, 22); drawButton(BTN.hostVs, 22);
-    text("up to 4 players · co-op, Mission 1 (forest, 50 kills + 5 min), or versus", W / 2, 304, "14px sans-serif", "#bbb");
+    drawButton(BTN.hostCoop, 22); drawButton(BTN.hostM1, 22); drawButton(BTN.hostM2, 22); drawButton(BTN.hostVs, 22);
+    text("up to 4 players · co-op, Mission 1 (day), Mission 2 (night), or versus", W / 2, 304, "14px sans-serif", "#bbb");
     text("— or join a friend's room —", W / 2, 328, "bold 16px sans-serif", "#ffe27a");
     ctx.fillStyle = "#1b2a1b"; rr(CODE_BOX.x, CODE_BOX.y, CODE_BOX.w, CODE_BOX.h, 10); ctx.fill();
     ctx.strokeStyle = "#ffe27a"; ctx.lineWidth = 3; rr(CODE_BOX.x, CODE_BOX.y, CODE_BOX.w, CODE_BOX.h, 10); ctx.stroke();
@@ -345,7 +346,7 @@ const Net = (() => {
     const isHost = online && online.role === "host";
     drawButton(BTN.leave, 16);
     text("ROOM " + (isHost ? code : "(connected)"), W / 2, 40, "bold 40px Impact, sans-serif", "#3ddc55");
-    text((lobbyView.mode === "versus" ? "VERSUS · free-for-all, 3 min, most kills wins" : lobbyView.mode === "m1" ? "MISSION 1 · forest: kill 50 Russians and survive 5 minutes, together" : "CO-OP · survive together against the Z soldiers") + (isHost ? "  ·  give the code to your friends" : ""), W / 2, 82, "bold 15px sans-serif", "#ffe27a");
+    text((lobbyView.mode === "versus" ? "VERSUS · free-for-all, 3 min, most kills wins" : MISSIONS[lobbyView.mode] ? "MISSION " + MISSIONS[lobbyView.mode].n + ": kill " + MISSIONS[lobbyView.mode].kills + " Russians and survive " + MISSIONS[lobbyView.mode].time / 60 + " minutes, together" : "CO-OP · survive together against the Z soldiers") + (isHost ? "  ·  give the code to your friends" : ""), W / 2, 82, "bold 15px sans-serif", "#ffe27a");
     for (let i = 0; i < 4; i++) {
       const s = lobbyView.slots[i], x = 25 + i * 235, y = 110, w = 220, h = 70;
       ctx.fillStyle = s ? "#1f3a1f" : "#141c14"; rr(x, y, w, h, 12); ctx.fill();
@@ -368,6 +369,7 @@ const Net = (() => {
     if (state === "online") {
       if (inRect(BTN.hostCoop)) host("coop");
       else if (inRect(BTN.hostM1)) host("m1");
+      else if (inRect(BTN.hostM2)) host("m2");
       else if (inRect(BTN.hostVs)) host("versus");
       else if (inRect(BTN.join)) join(typed);
       else if (inRect(BTN.back)) back();
@@ -410,7 +412,7 @@ const Net = (() => {
     ctx.fillStyle = "#000c"; ctx.fillRect(-OFFX, 0, RW, H);
     const vs = online.mode === "versus";
     const rows = fighters.slice().sort((a, b) => (b.kills || 0) - (a.kills || 0));
-    if (online.mode === "m1") text(missionWon ? "MISSION COMPLETE!" : "MISSION FAILED", W / 2, 90, "bold 60px sans-serif", missionWon ? "#3ddc55" : "#ff5a5a");
+    if (MISSIONS[online.mode]) text(missionWon ? "MISSION COMPLETE!" : "MISSION FAILED", W / 2, 90, "bold 60px sans-serif", missionWon ? "#3ddc55" : "#ff5a5a");
     else text(vs ? "TIME'S UP" : "GAME OVER", W / 2, 90, "bold 60px sans-serif", vs ? "#ffe27a" : "#ff5a5a");
     if (vs && rows.length) text("Winner: " + rows[0].name + " (" + CHAR_NAMES[rows[0].char] + ")", W / 2, 150, "bold 28px sans-serif", rows[0].col || "#fff");
     else text("Time " + Math.floor(playTime / 60) + ":" + String(Math.floor(playTime % 60)).padStart(2, "0") + " · Kills " + kills + " · Score " + score, W / 2, 150, "bold 26px sans-serif", "#fff");

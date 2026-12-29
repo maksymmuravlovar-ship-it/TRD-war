@@ -62,7 +62,10 @@ let player, bullets, enemyBullets, enemies, particles, pickups, floaters;
 let wave, playTime, kills, score, spawnTimer, best = 0;
 // Misiones: "m1" = Mision 1 (bosque, matar 50 y sobrevivir 5 min), "free" = partida normal (mapa al azar)
 let mission = "free", missionWon = false;
-const M1_KILLS = 50, M1_TIME = 300;
+const MISSIONS = {
+  m1: { n: 1, title: "FOREST AMBUSH", sub: "Forest Ambush", map: "forest", mapName: "the Forest", day: true, kills: 50, time: 300 },
+  m2: { n: 2, title: "NIGHT WAR ZONE", sub: "Night War Zone", map: "war", mapName: "the War Zone", day: false, kills: 70, time: 360 },
+};
 const MED_HEAL = 25, MED_TIME = 5;   // cuanto cura cada botiquin y cuantos segundos tarda en usarse
 // ---- Inventario: 20 huecos por jugador. 0-3 = hotbar (teclas 1-4), 4-19 = mochila. Objetos: "medkit", "drone" (hueco 0 del operador, fijo) ----
 const INV_SIZE = 20;
@@ -73,9 +76,20 @@ const INV_THEMES = [
   { name: "Gray", frame: "#c4c4c4", panel: "#8c8c8c", slot: "#6a6a6a", line: "#dcdcdc" },
 ];
 const themeOf = () => INV_THEMES[settings.invTheme] || INV_THEMES[0];
-const ITEM_NAMES = { medkit: "Medkit (+" + MED_HEAL + " HP over " + MED_TIME + "s)", drone: "Kamikaze drone (locked)", snickers: "Snickers (+12 HP)", apple: "Apple (+8 HP)" };
+const ITEM_NAMES = { medkit: "Medkit (+" + MED_HEAL + " HP over " + MED_TIME + "s)", drone: "Kamikaze drone (locked)", snickers: "Snickers (+12 HP)", apple: "Apple (+8 HP)", ammo0: "AK-47 magazine", ammo1: "Pistol magazine", ammo2: "MP5-SD magazine", ammo3: "Shotgun shells" };
 function invNew(char) { const a = new Array(INV_SIZE).fill(null); if (char === "operator") a[0] = "drone"; return a; }
-function invStart(char) { const a = invNew(char); if (char === "medic") a.fill("medkit", 0, MEDIC_KITS); return a; }
+function invStart(char) {
+  const a = invNew(char);
+  if (char === "medic") a.fill("medkit", 0, MEDIC_KITS);
+  if (!startsMelee(char)) a.fill("ammo" + weaponFor(char), 4, 4 + spareMags(char));
+  return a;
+}
+const isAmmo = id => typeof id === "string" && id.startsWith("ammo");
+function addAmmo(f, w) {
+  for (let k = 0; k < INV_SIZE; k++) { const i = (k + 4) % INV_SIZE; if (!f.inv[i]) { f.inv[i] = "ammo" + w; return true; } }
+  return false;
+}
+function useMag(f) { const i = f.inv.lastIndexOf("ammo" + f.weaponIdx); if (i >= 0) f.inv[i] = null; }
 function invAdd(f, id) { for (let i = 0; i < INV_SIZE; i++) if (!f.inv[i]) { f.inv[i] = id; return true; } return false; }
 const invCount = (f, id) => f.inv.filter(x => x === id).length;
 // al cambiar de personaje: el operador tiene el dron en el hueco 0; los demas no
@@ -90,6 +104,10 @@ function invSwap(f, a, b) {
   const t = f.inv[a]; f.inv[a] = f.inv[b]; f.inv[b] = t;
 }
 function invDropItem(f, it) {
+  if (isAmmo(it)) {
+    pickups.push({ kind: "ammo", w: +it.slice(4), x: f.x, y: f.y + 16, t: 60, noPick: f, noT: 1.5 });
+    float(f.x, f.y - 45, "Ammo dropped", "#ffd27a"); return;
+  }
   if (it !== "medkit" && !FOOD[it]) return;
   pickups.push({ kind: it === "medkit" ? "med" : it, x: f.x, y: f.y + 16, t: 60, noPick: f, noT: 1.5 });
   float(f.x, f.y - 45, (FOOD[it] ? FOOD[it].name : "Medkit") + " dropped", "#ff8080");
@@ -133,8 +151,8 @@ function pickupNear(f) {
   const say = (t, c) => float(f.x, f.y - 45, t, c || "#ffe27a");
   if (p.kind === "gun") takeGun(f, p, say);
   else if (p.kind === "ammo") {
-    if (f.hasGun && f.weaponIdx === p.w) f.mags++; else f.bag[p.w] = (f.bag[p.w] || 0) + 1;
-    p.t = 0; say("+1 " + WEAPONS[p.w].name + " mag");
+    if (addAmmo(f, p.w)) { p.t = 0; say("+1 " + WEAPONS[p.w].name + " mag"); }
+    else say("Inventory full", "#ffd27a");
   } else if (invAdd(f, p.kind === "med" || !p.kind ? "medkit" : p.kind)) { p.t = 0; say("+1 " + pickupName(p), "#7dff8a"); }
   else say("Inventory full", "#ffd27a");
 }
@@ -149,9 +167,8 @@ function takeGun(f, p, say) {
   }
   if (f.hasGun) {
     pickups.push({ kind: "gun", w: f.weaponIdx, ammo: f.ammo, x: f.x, y: f.y + 16, t: 60, noPick: f, noT: 0.8 });
-    f.bag[f.weaponIdx] = f.mags;
   }
-  f.weaponIdx = p.w; f.ammo = p.ammo; f.mags = f.bag[p.w] || 0; f.hasGun = true; f.fists = false;
+  f.weaponIdx = p.w; f.ammo = p.ammo; f.hasGun = true; f.fists = false;
   f.reloadT = 0; f.shotTimer = 0.3; f.heat = 0; p.t = 0;
   say(WEAPONS[p.w].name);
 }
@@ -162,7 +179,7 @@ function dropLoot(e) {
   if (w >= 0) { add({ kind: "gun", w, ammo: MAG_BY_WEAPON[w] }, -22, 0); add({ kind: "ammo", w }, 22, 6); }
   if (Math.random() < 0.25) add({ kind: Math.random() < 0.5 ? "snickers" : "apple" }, 0, 24);
   // en 2 jugadores los botiquines los pone el medico (salvo en la Mision 1)
-  if ((!twoPlayer || mission === "m1") && Math.random() < (mission === "m1" ? 0.18 : 0.15)) add({ kind: "med" }, 0, -22);
+  if ((!twoPlayer || MISSIONS[mission]) && Math.random() < (MISSIONS[mission] ? 0.18 : 0.15)) add({ kind: "med" }, 0, -22);
 }
 const fmtTime = t => Math.floor(t / 60) + ":" + String(Math.floor(t % 60)).padStart(2, "0");
 let shake = 0;
@@ -455,9 +472,9 @@ function makeGroundCanvas(g) {
 // Sortea el bioma de la partida (distinto al anterior si se puede)
 let lastBiome = null;
 function pickBiome() {
-  const ids = mission === "m1" ? ["forest"] : mission === "creative" ? [creativeMap] : Object.keys(BIOMES).filter(k => k !== lastBiome);
+  const ids = MISSIONS[mission] ? [MISSIONS[mission].map] : mission === "creative" ? [creativeMap] : Object.keys(BIOMES).filter(k => k !== lastBiome);
   biomeId = ids[Math.floor(Math.random() * ids.length)];
-  if (mission !== "m1") lastBiome = biomeId;
+  if (!MISSIONS[mission]) lastBiome = biomeId;
   biome = BIOMES[biomeId];
   groundCv = biome.gen ? makeGroundCanvas(biome.gen) : grassImg;
   medkitImg = getImg(biome.med);
@@ -629,18 +646,20 @@ function makeFighter(x, y, char) {
   const st = CHAR_STATS[char];
   return {
     x, y, r: 14, hp: st.hp, maxHp: st.hp, angle: 0, speed: st.speed, hurt: 0, walk: 0, moving: false, char, cd: 0, drone: null,
-    ammo: startsMelee(char) ? 0 : magSizeOf(char), hasGun: !startsMelee(char), bag: {}, drones: DRONES_TOTAL, reloadT: 0, heat: 0, shotTimer: 0, swingT: 0, weaponIdx: weaponFor(char), mags: startsMelee(char) ? 0 : spareMags(char), fists: startsMelee(char),
+    ammo: startsMelee(char) ? 0 : magSizeOf(char), hasGun: !startsMelee(char), get mags() { return this.inv.filter(x => x === "ammo" + this.weaponIdx).length; }, drones: DRONES_TOTAL, reloadT: 0, heat: 0, shotTimer: 0, swingT: 0, weaponIdx: weaponFor(char), fists: startsMelee(char),
     gotKits: char === "medic", inv: invStart(char), healT: 0,
   };
 }
 function resetGun(f) {
   const m = startsMelee(f.char);
-  f.weaponIdx = weaponFor(f.char); f.hasGun = !m; f.fists = m; f.bag = {};
-  f.ammo = m ? 0 : magSize(f); f.mags = m ? 0 : spareMags(f.char);
+  f.weaponIdx = weaponFor(f.char); f.hasGun = !m; f.fists = m;
+  f.ammo = m ? 0 : magSize(f);
+  f.inv = f.inv.map(x => isAmmo(x) ? null : x);
+  if (!m) for (let i = 0; i < spareMags(f.char); i++) addAmmo(f, f.weaponIdx);
 }
 function reset() {
   pickBiome();
-  daytime = mission === "creative" ? creativeDay : Math.random() < DAY_CHANCE;
+  daytime = MISSIONS[mission] ? MISSIONS[mission].day : mission === "creative" ? creativeDay : Math.random() < DAY_CHANCE;
   player = makeFighter(WW / 2, WH / 2, selected);
   p2 = twoPlayer ? makeFighter(WW / 2 + 45, WH / 2, selected2) : null;
   player.id = 0; if (p2) p2.id = 1;
@@ -694,7 +713,7 @@ function updateCreative(dt) {
     if ((it.wait -= dt) > 0) continue;
     it.ref = Object.assign({}, it.spec); pickups.push(it.ref);
   }
-  for (const f of fighters) { f.mags = f.hasGun ? Math.max(f.mags, spareMags(f.char)) : f.mags; f.drones = DRONES_TOTAL; }   // municion y drones sin limite
+  for (const f of fighters) { if (f.hasGun) for (let n = f.mags; n < spareMags(f.char) && addAmmo(f, f.weaponIdx); n++); f.drones = DRONES_TOTAL; }   // municion y drones sin limite
 }
 
 function spawnEnemy() {
@@ -862,7 +881,7 @@ function fighterAttack(o, fire, reload, dt) {
   }
   if (o.reloadT > 0) {
     o.reloadT -= dt;
-    if (o.reloadT <= 0) { o.reloadT = 0; o.ammo = magSize(o); o.mags--; }
+    if (o.reloadT <= 0) { o.reloadT = 0; o.ammo = magSize(o); useMag(o); }
   } else if (o.ammo <= 0 && o.mags <= 0) {   // sin municion: quien tiene cuerpo a cuerpo lo saca, los demas no pueden disparar
     if (o.char === "mp5" || MELEE[o.char]) { o.fists = true; float(o.x, o.y - 45, "Out of ammo - " + meleeName(o.char).toLowerCase() + "!", "#ffd27a"); }
     else if (fire && o.shotTimer <= 0 && o.weaponIdx === 3) { swingShovel(o); o.shotTimer = BUTT.cd; }
@@ -933,7 +952,8 @@ function update(dt) {
   playTime += dt;
   wave = 1 + Math.floor(playTime / 30);
 
-  if (mission === "m1" && !missionWon && kills >= M1_KILLS && playTime >= M1_TIME) { missionWon = true; best = Math.max(best, score); state = "over"; return; }   // mision cumplida
+  const M = MISSIONS[mission];
+  if (M && !missionWon && kills >= M.kills && playTime >= M.time) { missionWon = true; best = Math.max(best, score); state = "over"; return; }   // mision cumplida
   if (isVersus()) {   // versus: sin enemigos, con cuenta atras
     vsTime -= dt;
     if (vsTime <= 0) { vsTime = 0; state = "over"; return; }
@@ -1546,14 +1566,15 @@ function drawHUD() {
     ctx.font = "bold 13px sans-serif"; ctx.fillStyle = "#7ad0ff";
     ctx.fillText("CREATIVE · H = lose " + CREATIVE_HURT + " HP · Esc = change character", W / 2, 21);
   }
-  if (mission === "m1") {   // objetivos de la mision
-    const okK = kills >= M1_KILLS, okT = playTime >= M1_TIME;
+  const M = MISSIONS[mission];
+  if (M) {   // objetivos de la mision
+    const okK = kills >= M.kills, okT = playTime >= M.time;
     ctx.textAlign = "center"; ctx.textBaseline = "top";
     ctx.fillStyle = "#000a"; ctx.fillRect(W / 2 - 190, 8, 380, 46);
-    ctx.font = "bold 12px sans-serif"; ctx.fillStyle = "#ffe27a"; ctx.fillText("MISSION 1 · FOREST AMBUSH", W / 2, 11);
+    ctx.font = "bold 12px sans-serif"; ctx.fillStyle = "#ffe27a"; ctx.fillText("MISSION " + M.n + " · " + M.title, W / 2, 11);
     ctx.font = "bold 15px sans-serif";
-    ctx.fillStyle = okK ? "#7dff8a" : "#fff"; ctx.fillText((okK ? "✔ " : "") + "Kills " + Math.min(kills, M1_KILLS) + " / " + M1_KILLS, W / 2 - 85, 30);
-    ctx.fillStyle = okT ? "#7dff8a" : "#fff"; ctx.fillText((okT ? "✔ " : "") + "Survive " + fmtTime(Math.min(playTime, M1_TIME)) + " / " + fmtTime(M1_TIME), W / 2 + 80, 30);
+    ctx.fillStyle = okK ? "#7dff8a" : "#fff"; ctx.fillText((okK ? "✔ " : "") + "Kills " + Math.min(kills, M.kills) + " / " + M.kills, W / 2 - 85, 30);
+    ctx.fillStyle = okT ? "#7dff8a" : "#fff"; ctx.fillText((okT ? "✔ " : "") + "Survive " + fmtTime(Math.min(playTime, M.time)) + " / " + fmtTime(M.time), W / 2 + 80, 30);
   }
   ctx.textBaseline = "top"; ctx.textAlign = "left"; ctx.fillStyle = "#fff";
   ctx.font = "bold 16px sans-serif";
@@ -1659,8 +1680,16 @@ function drawHealFx(o) {
   drawItemIcon("medkit", cx, cy, 16);
   ctx.restore();
 }
+function drawAmmoBox(w, cx, cy, s) {
+  const k = s / 30;
+  ctx.fillStyle = "#4a5a2a"; rr(cx - 13 * k, cy - 7 * k, 26 * k, 18 * k, 3 * k); ctx.fill();
+  ctx.fillStyle = "#d8b04a"; for (let i = -1; i <= 1; i++) ctx.fillRect(cx + (i * 7 - 2) * k, cy - 12 * k, 4 * k, 7 * k);
+  ctx.fillStyle = "#fff"; ctx.font = "bold " + Math.max(7, Math.round(9 * k)) + "px sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  ctx.fillText(["AK", "9mm", "MP5", "12GA"][w], cx, cy + 3 * k);
+}
 function drawItemIcon(id, cx, cy, s) {
-  if (id === "snickers") {
+  if (isAmmo(id)) drawAmmoBox(+id.slice(4), cx, cy, s);
+  else if (id === "snickers") {
     ctx.save(); ctx.translate(cx, cy); ctx.rotate(-0.35);
     ctx.fillStyle = "#4a2a14"; rr(-s / 2, -s / 5, s, s * 0.4, 3); ctx.fill();
     ctx.fillStyle = "#e8e2d6"; ctx.fillRect(-s * 0.36, -s * 0.13, s * 0.72, s * 0.26);
@@ -1714,11 +1743,8 @@ function drawPickup(p) {
   ctx.fillStyle = "#0004"; ctx.beginPath(); ctx.ellipse(p.x, p.y + 8, 16, 6, 0, 0, 7); ctx.fill();
   if (p.kind === "gun") {
     ctx.save(); ctx.translate(p.x - 12, p.y); ctx.strokeStyle = "#ffe27a66"; ctx.lineWidth = 2; ctx.beginPath(); ctx.ellipse(12, 6, 26, 10, 0, 0, 7); ctx.stroke(); drawGun(GUN_DRAW[p.w]); ctx.restore();
-  } else if (p.kind === "ammo") {
-    ctx.fillStyle = "#4a5a2a"; rr(p.x - 13, p.y - 10, 26, 18, 3); ctx.fill();
-    ctx.fillStyle = "#d8b04a"; for (let i = -1; i <= 1; i++) ctx.fillRect(p.x + i * 7 - 2, p.y - 15, 4, 7);
-    ctx.fillStyle = "#fff"; ctx.font = "bold 9px sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(["AK", "9mm", "MP5", "12GA"][p.w], p.x, p.y);
-  } else if (FOOD[p.kind]) drawItemIcon(p.kind, p.x, p.y - 2, 26);
+  } else if (p.kind === "ammo") drawAmmoBox(p.w, p.x, p.y - 3, 30);
+  else if (FOOD[p.kind]) drawItemIcon(p.kind, p.x, p.y - 2, 26);
   else drawItemIcon("medkit", p.x, p.y - 6, 38);
 }
 function drawInventory() {
@@ -1974,7 +2000,7 @@ function drawWarMenu(phase = "missions") {
   ctx.fillStyle = "#e6b800"; ctx.font = "bold 22px monospace";
   ctx.fillText("★  OPERATION FIDI MIDI  ★", W / 2, 140);
   ctx.fillStyle = "#cfd8c4"; ctx.font = "bold 18px monospace";
-  ctx.fillText(phase === "chars" ? (mission === "m1" ? "MISSION 1 · FOREST AMBUSH" : mission === "creative" ? "CREATIVE · " + BIOMES[creativeMap].name : "FREE PLAY · RANDOM MAP") : "MISSION: hold the line, the Russians Z come when they please", W / 2, 176);
+  ctx.fillText(phase === "chars" ? (MISSIONS[mission] ? "MISSION " + MISSIONS[mission].n + " · " + MISSIONS[mission].title : mission === "creative" ? "CREATIVE · " + BIOMES[creativeMap].name : "FREE PLAY · RANDOM MAP") : "MISSION: hold the line, the Russians Z come when they please", W / 2, 176);
   ctx.fillStyle = "#8fa37a"; ctx.font = "14px monospace";
   ctx.fillText(phase === "missions" ? "Pick a mode (1 / 2 players), then choose your mission" : twoPlayer ? "Pick a soldier for each player, then press READY   ·   Esc = back" : (moveStr(b1) + " move  ·  mouse aim  ·  hold click to attack  ·  Esc pause"), W / 2, 204);
   // Linea tipo "sello"
@@ -2091,11 +2117,11 @@ function drawCrosshair() {
 
 // ---------- Seleccion de mision (menu principal) ----------
 const MISSION_CARDS = [
-  { id: "m1", x: 30, y: 275, w: 290, h: 290, title: "MISSION 1", sub: "Forest Ambush", col: "#3ddc55",
-    lines: ["Map: the Forest", "Kill " + M1_KILLS + " Russians", "Survive " + (M1_TIME / 60) + " minutes", "Medkits go to your inventory"] },
-  { id: "free", x: 335, y: 275, w: 290, h: 290, title: "FREE PLAY", sub: "Normal mode", col: "#ffe27a",
+  ...Object.entries(MISSIONS).map(([id, m], i) => ({ id, x: 12 + i * 237, y: 275, w: 225, h: 290, title: "MISSION " + m.n, sub: m.sub, col: i ? "#ff8a5a" : "#3ddc55",
+    lines: ["Map: " + m.mapName + (m.day ? " (day)" : " (night)"), "Kill " + m.kills + " Russians", "Survive " + (m.time / 60) + " minutes", "Medkits go to your inventory"] })),
+  { id: "free", x: 486, y: 275, w: 225, h: 290, title: "FREE PLAY", sub: "Normal mode", col: "#ffe27a",
     lines: ["Random map", "Kill as many enemies as you can", "Survive as long as you can", "Change character any time"] },
-  { id: "creative", x: 640, y: 275, w: 290, h: 290, title: "CREATIVE", sub: "Test range", col: "#7ad0ff",
+  { id: "creative", x: 723, y: 275, w: 225, h: 290, title: "CREATIVE", sub: "Test range", col: "#7ad0ff",
     lines: ["Choose the map", "Try every weapon and food", "Enemies stand still", "Change character any time"] },
 ];
 const MAP_BTNS = Object.keys(BIOMES).map((id, i) => ({ id, label: BIOMES[id].name, x: 50 + i * 220, y: 300, w: 200, h: 90 }));
@@ -2116,8 +2142,8 @@ function drawMissionCards() {
     ctx.strokeStyle = hover ? c.col : "#4a6a4a"; ctx.lineWidth = hover ? 5 : 3; rr(c.x, c.y, c.w, c.h, 16); ctx.stroke();
     const cx = c.x + c.w / 2;
     ctx.fillStyle = c.col; ctx.font = "bold 38px Impact, sans-serif"; ctx.fillText(c.title, cx, c.y + 42, c.w - 20);
-    ctx.fillStyle = "#fff"; ctx.font = "bold 22px sans-serif"; ctx.fillText(c.sub, cx, c.y + 86);
-    ctx.fillStyle = "#4a6a4a"; ctx.fillRect(c.x + 40, c.y + 108, c.w - 80, 2);
+    ctx.fillStyle = "#fff"; ctx.font = "bold 22px sans-serif"; ctx.fillText(c.sub, cx, c.y + 86, c.w - 16);
+    ctx.fillStyle = "#4a6a4a"; ctx.fillRect(c.x + 24, c.y + 108, c.w - 48, 2);
     ctx.fillStyle = "#cfd8c4"; ctx.font = "16px sans-serif";
     c.lines.forEach((l, i) => ctx.fillText(l, cx, c.y + 140 + i * 28, c.w - 16));
     ctx.fillStyle = hover ? c.col : "#8aa08a"; ctx.font = "bold 18px sans-serif"; ctx.fillText("▶ CLICK TO CHOOSE", cx, c.y + c.h - 26);
@@ -2173,7 +2199,7 @@ function loop(now) {
     } else if (online) { Net.drawOver(); }
     else drawCenterText([
       missionWon ? { text: "MISSION COMPLETE!", font: "bold 60px sans-serif", color: "#3ddc55" }
-        : { text: mission === "m1" ? "MISSION FAILED" : "GAME OVER", font: "bold 60px sans-serif", color: "#ff5a5a" },
+        : { text: MISSIONS[mission] ? "MISSION FAILED" : "GAME OVER", font: "bold 60px sans-serif", color: "#ff5a5a" },
       { text: "Time " + Math.floor(playTime / 60) + ":" + String(Math.floor(playTime % 60)).padStart(2, "0") + " · Kills " + kills + " · Score " + score, font: "bold 28px sans-serif" },
       { text: "Best score: " + best, font: "20px sans-serif", color: "#ccc" },
       { text: "Click to go back to the menu", font: "bold 26px sans-serif", color: "#ffe27a" },
