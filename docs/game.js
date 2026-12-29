@@ -37,7 +37,7 @@ const MP5_MAG = 30, PISTOL_MAG = 12, DRONES_TOTAL = 3;   // balas por cargador y
 const magSizeOf = char => MAG_BY_WEAPON[weaponFor(char)];
 const magSize = o => MAG_BY_WEAPON[o.weaponIdx];
 const spareMags = char => hasSidearm(char) ? 2 : 3;   // cargadores de repuesto: pistola 2, AK y MP5 3
-const weaponFor = id => id === "mp5" ? 2 : hasSidearm(id) ? 1 : 0;
+const weaponFor = id => id === "uncle" ? 3 : id === "mp5" ? 2 : hasSidearm(id) ? 1 : 0;
 // punos (Pozdnikov): con la tecla de cambiar arma, o solos al quedarse sin municion
 const FISTS = { range: 46, dmg: 0.75, cd: 0.22, arc: 1.0, block: false, kb: 22 };
 // fists = usando cuerpo a cuerpo (pala, cuchillo o punos) en vez del arma de fuego
@@ -164,7 +164,7 @@ const fmtTime = t => Math.floor(t / 60) + ":" + String(Math.floor(t % 60)).padSt
 let shake = 0;
 
 let selected = "sergiy";   // personaje elegido: "sergiy" | "lopata" | "knife"
-const CHAR_STATS = { sergiy: { hp: 100, speed: 190 }, lopata: { hp: 150, speed: 215 }, knife: { hp: 200, speed: 240 }, operator: { hp: 100, speed: 200 }, medic: { hp: 100, speed: 205 }, mp5: { hp: 100, speed: 205 } };
+const CHAR_STATS = { sergiy: { hp: 100, speed: 190 }, lopata: { hp: 150, speed: 215 }, knife: { hp: 200, speed: 240 }, operator: { hp: 100, speed: 200 }, medic: { hp: 100, speed: 205 }, mp5: { hp: 100, speed: 205 }, uncle: { hp: 100, speed: 200 } };
 const MEDKIT_CD = 15;
 const hasSidearm = id => id === "operator" || id === "medic";   // llevan pistola en vez de AK
 // armas cuerpo a cuerpo: alcance, daño, tiempo entre golpes, arco, si desvia balas, empuje
@@ -1322,7 +1322,14 @@ function drawHuman(x, y, o) {
     ctx.fillStyle = "#17191a"; ctx.fillRect(-6, -10, 4, 7); ctx.fillRect(2, -9, 4, 6); ctx.fillRect(-5, -15, 1, 6);   // radios y antena
     ctx.fillStyle = "#5d5236"; ctx.fillRect(-11, 6.5, 22, 3);                                   // cinturon
   }
-  if (o.kind !== "lopata" && o.kind !== "knife" && o.kind !== "raketa") {
+  if (o.kind === "uncle") {   // camuflaje claro, chaleco con portacargadores y brazalete azul
+    ctx.fillStyle = "#8f8367"; for (const [bx, by] of [[-10, -13], [8, -3], [-9, 5], [6, 6], [-3, 12]]) ctx.fillRect(bx, by, 3, 2);
+    ctx.fillStyle = p.vest; rr(-9, -14, 18, 21, 4); ctx.fill();
+    ctx.fillStyle = p.vestDark; for (const bx of [-8, -3.6, 0.8, 5.2]) ctx.fillRect(bx, -2, 3.4, 8);
+    ctx.fillRect(-8, -9, 16, 2);
+    ctx.fillStyle = "#2a6fd6"; ctx.fillRect(-14, -9, 6, 3);
+  }
+  if (o.kind !== "lopata" && o.kind !== "knife" && o.kind !== "raketa" && o.kind !== "uncle") {
     ctx.fillStyle = p.vest; rr(-9, -14, 18, 22, 3); ctx.fill();
     ctx.fillStyle = p.vestDark;
     ctx.fillRect(-7, -4, 4, 7); ctx.fillRect(-2, -4, 4, 7); ctx.fillRect(3, -4, 4, 7);
@@ -1353,6 +1360,19 @@ function drawHuman(x, y, o) {
     ctx.fillStyle = "#3a3f45"; ctx.fillRect(1, -27.8, 3, 1);             // brillo de las gafas
     ctx.fillStyle = "#141414"; ctx.beginPath(); ctx.arc(0, -26.5, 9, Math.PI, 0); ctx.fill();
     ctx.fillStyle = "#0c0c0c"; ctx.fillRect(3, -28.2, 9, 2.2);           // visera
+  } else if (o.kind === "uncle") {
+    // caja naranja sonriente que le tapa la cabeza
+    ctx.fillStyle = "#c96a12"; rr(-12, -39, 8, 23, 2); ctx.fill();                       // lateral en sombra
+    ctx.fillStyle = "#f08c1e"; rr(-8, -40, 20, 24, 3); ctx.fill();
+    ctx.fillStyle = "#d97712"; for (const [hx, hy, hr] of [[-5, -37, 1.4], [9, -20, 1.2], [-9, -24, 1.3]]) { ctx.beginPath(); ctx.arc(hx, hy, hr, 0, 7); ctx.fill(); }
+    for (const ex of [-1.5, 6.5]) {   // ojos grandes azules
+      ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.ellipse(ex, -33, 3.6, 4.4, 0, 0, 7); ctx.fill();
+      ctx.fillStyle = "#2a7fd6"; ctx.beginPath(); ctx.arc(ex + 0.8, -32.5, 2.2, 0, 7); ctx.fill();
+      ctx.fillStyle = "#111"; ctx.beginPath(); ctx.arc(ex + 1, -32.5, 1, 0, 7); ctx.fill();
+    }
+    ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.moveTo(-6, -26); ctx.quadraticCurveTo(2.5, -14, 11, -26); ctx.closePath(); ctx.fill();   // sonrisa
+    ctx.strokeStyle = "#7a3a08"; ctx.lineWidth = 1; ctx.stroke();
+    ctx.beginPath(); for (const tx of [-2, 2.5, 7]) { ctx.moveTo(tx, -26); ctx.lineTo(tx, -21); } ctx.stroke();
   } else if (o.kind === "raketa") {
     // gafas de sol oscuras y gorra de beisbol caqui
     ctx.fillStyle = "#0b0b0c"; rr(-0.5, -28.4, 9.6, 3.8, 1.5); ctx.fill(); ctx.fillRect(-6, -27.6, 6, 1.2);
@@ -1414,6 +1434,11 @@ const PAL_RAKETA = {
   torsoLight: "#938153", torsoDark: "#6a5b38", vest: "#a08a5e", vestDark: "#7c6a45",
   skin: "#d9a97c", skinDark: "#b98a60", beard: "rgba(80,55,35,0.45)", helmet: "#8a7a50",
 };
+const PAL_UNCLE = {
+  sleeve: "#b7ab8c", hand: "#e0b48c", pants: "#a89c7e", pantsDark: "#8c8166", boot: "#8a6f4a",
+  torsoLight: "#c4b899", torsoDark: "#958a6e", vest: "#8a7c58", vestDark: "#6b5f42",
+  skin: "#e0b48c", skinDark: "#c09468", beard: "rgba(0,0,0,0)",
+};
 const PAL_MED = {
   sleeve: "#e8ece8", hand: "#e0b48c", pants: "#2f6a4a", pantsDark: "#24533a", boot: "#1d1a14",
   torsoLight: "#f2f5f2", torsoDark: "#c8cec8", vest: "#e9ede9", vestDark: "#c9cfc9",
@@ -1452,7 +1477,7 @@ const PAL_LOPATA = {
 
 const LOOK = () => ({
   sergiy: ["player", PAL_PLAYER], medic: ["medic", PAL_MED], operator: ["operator", PAL_OP],
-  mp5: ["raketa", PAL_RAKETA], lopata: ["lopata", PAL_LOPATA], knife: ["knife", PAL_KNIFE],
+  mp5: ["raketa", PAL_RAKETA], uncle: ["uncle", PAL_UNCLE], lopata: ["lopata", PAL_LOPATA], knife: ["knife", PAL_KNIFE],
 });
 function drawFighter(o) {
   const facing = Math.cos(o.angle) >= 0 ? 1 : -1;
@@ -1489,7 +1514,7 @@ function drawEnemy(e) {
   }
 }
 
-const CHAR_NAMES = { sergiy: "Sergiy", lopata: "Maksym", knife: "Ophthalmologist", operator: "Drone Operator", medic: "Medic", mp5: "Pozdnikov" };
+const CHAR_NAMES = { sergiy: "Sergiy", lopata: "Maksym", knife: "Ophthalmologist", operator: "Drone Operator", medic: "Medic", mp5: "Pozdnikov", uncle: "Uncle" };
 // texto de la habilidad especial (dron / medkit) o null si el personaje no tiene
 function abilityLine(o, key, steer) {
   if (o.char === "medic") return ["Medkits: " + invCount(o, "medkit") + " · " + key + " = drop one", invCount(o, "medkit") ? "#fff" : "#ffd27a"];
@@ -1853,18 +1878,20 @@ const CARD_DEFS = [
   { id: "operator", name: "Drone Operator", info: "Pistol + 3 drones" },
   { id: "medic", name: "Medic", info: "Pistol + 3 medkits" },
   { id: "mp5", name: "Pozdnikov", info: "MP5-SD + fists" },
+  { id: "uncle", name: "Uncle", info: "Shotgun" },
 ];
-const CARDS = CARD_DEFS.map(d => Object.assign({ x: 0, y: 0, w: 150, h: 240 }, d));
-const CARDS2 = CARD_DEFS.map(d => Object.assign({ x: 0, y: 0, w: 150, h: 130 }, d));
+const CARDS = CARD_DEFS.map(d => Object.assign({ x: 0, y: 0, w: 132, h: 240 }, d));
+const CARDS2 = CARD_DEFS.map(d => Object.assign({ x: 0, y: 0, w: 132, h: 130 }, d));
 const READY_BTN = { label: "READY", x: 330, y: 545, w: 300, h: 50 };
 function layoutCards(double) {
-  CARDS.forEach((c, i) => { c.x = 8 + i * 159; c.y = double ? 288 : 290; c.h = double ? 112 : 240; });
-  CARDS2.forEach((c, i) => { c.x = 8 + i * 159; c.y = 424; c.h = 112; });
+  CARDS.forEach((c, i) => { c.x = 6 + i * 136; c.y = double ? 288 : 290; c.h = double ? 112 : 240; });
+  CARDS2.forEach((c, i) => { c.x = 6 + i * 136; c.y = 424; c.h = 112; });
   READY_BTN.y = double ? 550 : 545; READY_BTN.h = 50;
 }
 function drawCardChar(id, cx, cy, sc) {
   const o = { facing: 1, walk: 0, moving: false, scale: sc, flash: false };
   if (id === "sergiy") drawHuman(cx, cy, Object.assign(o, { angle: 0, gun: 5, kind: "player", pal: PAL_PLAYER }));
+  else if (id === "uncle") drawHuman(cx, cy, Object.assign(o, { angle: 0.15, gun: 2, kind: "uncle", pal: PAL_UNCLE }));
   else if (id === "mp5") drawHuman(cx, cy, Object.assign(o, { angle: 0.15, gun: 8, kind: "raketa", pal: PAL_RAKETA }));
   else if (id === "medic") drawHuman(cx, cy, Object.assign(o, { angle: 0.2, gun: 0, kind: "medic", pal: PAL_MED }));
   else if (id === "operator") drawHuman(cx, cy, Object.assign(o, { angle: 0.35, gun: 7, kind: "operator", pal: PAL_OP }));
@@ -1882,8 +1909,8 @@ function drawCardSet(set, sel) {
     ctx.restore();
     ctx.textAlign = "center"; ctx.textBaseline = "middle";
     ctx.fillStyle = "#fff"; ctx.font = "bold " + (big ? (c.name.length > 10 ? 17 : 26) : (c.name.length > 10 ? 14 : 18)) + "px sans-serif";
-    ctx.fillText(c.name, cx, c.y + c.h - (big ? 52 : 26));
-    ctx.fillStyle = "#bbb"; ctx.font = (big ? 12 : 10) + "px sans-serif"; ctx.fillText(c.info, cx, c.y + c.h - (big ? 24 : 10));
+    ctx.fillText(c.name, cx, c.y + c.h - (big ? 52 : 26), c.w - 10);
+    ctx.fillStyle = "#bbb"; ctx.font = (big ? 12 : 10) + "px sans-serif"; ctx.fillText(c.info, cx, c.y + c.h - (big ? 24 : 10), c.w - 8);
   }
 }
 // pause = true: solo cambio de personaje del J1 en plena partida
