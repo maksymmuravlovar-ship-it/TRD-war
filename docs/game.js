@@ -1850,6 +1850,7 @@ function drawControls() {
 }
 const DEVICE_BTN = { label: "", x: 280, y: 126, w: 400, h: 34 };   // jugar en PC o en movil
 const canSwitchDevice = () => typeof TouchUI !== "undefined" && (settingsBack === "menu" || !p2);   // en una partida de 2 jugadores no
+const NAME_BTN = { label: "", x: 280, y: 250, w: 400, h: 34 };
 const BACK_BTN = { label: "Back", x: 330, y: 514, w: 300, h: 50 };
 const SLIDERS = [
   { id: "volume", label: "Sound volume", min: 0, max: 100, x: 280, y: 215, w: 400 },
@@ -1871,6 +1872,7 @@ function setSliderFromMouse(s) {
 function drawSettings() {
   drawCenterText([{ text: "SETTINGS", font: "bold 54px sans-serif", color: "#3ddc55" }], 90);
   if (canSwitchDevice()) { DEVICE_BTN.label = "Playing on: " + (TouchUI.on ? "PHONE / TABLET" : "COMPUTER") + "  ⇄"; drawButton(DEVICE_BTN, 18); }
+  if (typeof Profile !== "undefined") { NAME_BTN.label = "Name: " + (Profile.name || "Player") + "  ✎"; drawButton(NAME_BTN, 18); }
   for (const s of SLIDERS) {
     const v = settings[s.id], f = (v - s.min) / (s.max - s.min);
     ctx.textAlign = "left"; ctx.textBaseline = "middle";
@@ -2057,9 +2059,10 @@ function draw() {
   }
   for (const o of fighters) if (!o.dead && fighterShown(o)) actors.push({ y: o.y, draw: () => {
     if (o.hidden) ctx.globalAlpha = 0.5; drawFighter(o); ctx.globalAlpha = 1;
-    if (online && o !== player) {   // nombre de los demas jugadores
+    const tag = o === player ? (typeof Profile !== "undefined" ? Profile.name : "") : online ? o.name : "";
+    if (tag) {   // nombre sobre la cabeza
       ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.font = "bold 12px sans-serif";
-      ctx.fillStyle = "#000"; ctx.fillText(o.name || "", o.x + 1, o.y - 49); ctx.fillStyle = o.col || "#fff"; ctx.fillText(o.name || "", o.x, o.y - 50);
+      ctx.fillStyle = "#000"; ctx.fillText(tag, o.x + 1, o.y - 49); ctx.fillStyle = o.col || "#fff"; ctx.fillText(tag, o.x, o.y - 50);
     }
   } });
   actors.sort((a, b) => a.y - b.y);
@@ -2167,13 +2170,20 @@ function drawMissionCards() {
     ctx.fillStyle = "#cfd8c4"; ctx.font = "16px sans-serif";
     c.lines.forEach((l, i) => ctx.fillText(l, cx, c.y + 140 + i * 28, c.w - 16));
     ctx.fillStyle = hover ? c.col : "#8aa08a"; ctx.font = "bold 18px sans-serif"; ctx.fillText("▶ CLICK TO CHOOSE", cx, c.y + c.h - 26);
+    if (typeof Profile !== "undefined") {
+      const d = Profile.done(c.id);
+      const t = d ? "✔ COMPLETED · " + fmtTime(d.time) + " · " + d.kills + " kills" : c.id === "free" && Profile.best ? "Best score: " + Profile.best : "";
+      if (t) { ctx.fillStyle = d ? "#7dff8a" : "#ffe27a"; ctx.font = "bold 14px sans-serif"; ctx.fillText(t, cx, c.y + c.h - 52, c.w - 14); }
+    }
   }
 }
 
 // ---------- Bucle ----------
-let last = performance.now();
+let last = performance.now(), prevState = "";
 function loop(now) {
   const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  if (state === "over" && prevState !== "over" && typeof Profile !== "undefined") Profile.record();
+  prevState = state;
   if (state !== "play") invOpen = null;
   canvas.style.cursor = state === "play" && !invOpen ? "none" : "default";
   if (state !== "play" && document.pointerLockElement) document.exitPointerLock();
@@ -2222,7 +2232,7 @@ function loop(now) {
     else drawCenterText([
       missionWon ? { text: "YOU WON", font: "bold 60px sans-serif", color: "#3ddc55" }
         : { text: "YOU DIED", font: "bold 60px sans-serif", color: "#ff5a5a" },
-      { text: "Time " + Math.floor(playTime / 60) + ":" + String(Math.floor(playTime % 60)).padStart(2, "0") + " · Kills " + kills + (MISSIONS[mission] ? "" : " · Score " + score), font: "bold 28px sans-serif" },
+      { text: (typeof Profile !== "undefined" && Profile.name ? Profile.name + " · " : "") + "Time " + Math.floor(playTime / 60) + ":" + String(Math.floor(playTime % 60)).padStart(2, "0") + " · Kills " + kills + (MISSIONS[mission] ? "" : " · Score " + score), font: "bold 28px sans-serif" },
       { text: MISSIONS[mission] ? "" : "Best score: " + best, font: "20px sans-serif", color: "#ccc" },
     ]);
     if (state === "over" && !online) drawExitBtn();
@@ -2268,6 +2278,7 @@ canvas.addEventListener("mousedown", ev => {
     if (s) { dragSlider = s; setSliderFromMouse(s); }
     else if (THEME_RECTS.find(inRect)) { settings.invTheme = THEME_RECTS.find(inRect).i; saveSettings(); }
     else if (canSwitchDevice() && inRect(DEVICE_BTN)) TouchUI.choose(TouchUI.on ? "pc" : "phone");
+    else if (typeof Profile !== "undefined" && inRect(NAME_BTN)) Profile.ask();
     else if (inRect(CONTROLS_BTN)) { saveSettings(); state = "controls"; rebinding = null; }
     else if (inRect(BACK_BTN)) { saveSettings(); state = settingsBack; }
     return;
@@ -2308,7 +2319,7 @@ canvas.addEventListener("mousedown", ev => {
     if (c) { selected = c.id; return; }
     const c2 = twoPlayer && CARDS2.find(inRect);
     if (c2) { selected2 = c2.id; return; }
-    if (inRect(READY_BTN)) { reset(); state = "play"; lockMouse(); }   // la partida empieza al pulsar READY
+    if (inRect(READY_BTN)) { if (typeof Profile !== "undefined") Profile.saveChars(); reset(); state = "play"; lockMouse(); }   // la partida empieza al pulsar READY
     return;
   }
   if (state === "menu") {

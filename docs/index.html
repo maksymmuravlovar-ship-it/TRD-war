@@ -15,6 +15,7 @@
     color: #fff; background: #2e9d3a; border: 3px solid #fff; border-radius: 12px; cursor: pointer; box-shadow: 0 0 18px rgba(80,255,100,.8); animation: installPulse 1.6s ease-in-out infinite; }
   @keyframes installPulse { 0%,100% { box-shadow: 0 0 10px rgba(80,255,100,.5); } 50% { box-shadow: 0 0 26px rgba(120,255,140,1); } }
   #installBtn:hover { background: #3cc24a; }
+  @media (max-height: 500px) { #installBtn { left: auto; right: 4px; top: 4px; transform: none; padding: 4px 8px; font-size: 11px; border-width: 2px; } }
   #installHelp { position: fixed; inset: 0; z-index: 11; display: none; align-items: center; justify-content: center; background: rgba(0,0,0,.75); }
   #installHelp div { max-width: 340px; padding: 20px; background: #222; color: #eee; font: 15px/1.5 sans-serif; border: 2px solid #fff; border-radius: 10px; text-align: center; }
   #installHelp button { margin-top: 12px; padding: 6px 16px; font: bold 14px sans-serif; cursor: pointer; }
@@ -51,6 +52,7 @@
 <script src="game.js"></script>
 <script src="net.js"></script>
 <script src="touch.js"></script>
+<script src="profile.js"></script>
 <script>if ("serviceWorker" in navigator && location.protocol.startsWith("http")) navigator.serviceWorker.register("sw.js").catch(() => {});</script>
 </body>
 </html>

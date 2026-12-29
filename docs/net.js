@@ -14,7 +14,7 @@ const Net = (() => {
   let mode = "coop", mySel = "sergiy", myId = 0, joinTimer = null;
   let snapT = 0, inputT = 0, overSent = false;
 
-  const nameOf = id => "P" + (id + 1);
+  const nameOf = id => (lobbyView.slots[id] && lobbyView.slots[id].n) || "P" + (id + 1);
   const randCode = () => { const L = "ABCDEFGHJKLMNPQRSTUVWXYZ"; let s = ""; for (let i = 0; i < 4; i++) s += L[Math.floor(Math.random() * L.length)]; return s; };
   const send = (c, m) => { try { if (c && c.open) c.send(m); } catch (e) {} };
   const sendAll = m => { for (const s of slots) if (s && s.conn) send(s.conn, m); };
@@ -52,7 +52,7 @@ const Net = (() => {
       peer = p;
       p.on("open", () => {
         status = "";
-        slots = [{ id: 0, c: mySel, conn: null }, null, null, null];
+        slots = [{ id: 0, c: mySel, n: Profile.name, conn: null }, null, null, null];
         online = { role: "host", mode, myId: 0 };
         state = "lobby"; broadcastLobby();
       });
@@ -65,7 +65,7 @@ const Net = (() => {
     };
     create();
   }
-  function lobbyMsg() { return { t: "lobby", mode, slots: slots.map(s => s ? { id: s.id, c: s.c } : null) }; }
+  function lobbyMsg() { return { t: "lobby", mode, slots: slots.map(s => s ? { id: s.id, c: s.c, n: s.n } : null) }; }
   function broadcastLobby() { lobbyView = lobbyMsg(); sendAll(lobbyView); }
   function onClientConn(conn) {
     conn.on("open", () => {
@@ -94,7 +94,8 @@ const Net = (() => {
   }
   function hostData(conn, m) {
     const i = conn.slotId; if (i === undefined || !m) return;
-    if (m.t === "pick" && state === "lobby" && CHAR_STATS[m.c]) { slots[i].c = m.c; broadcastLobby(); }
+    if (m.t === "hello" && state === "lobby") { slots[i].n = Profile.clean(m.n); broadcastLobby(); }
+    else if (m.t === "pick" && state === "lobby" && CHAR_STATS[m.c]) { slots[i].c = m.c; broadcastLobby(); }
     else if (m.t === "i") { const f = fighters.find(o => o.id === i); if (f) f.inp = m; }
     else if (m.t === "iv") { const f = fighters.find(o => o.id === i); if (f) invApply(f, m.k, m.a, m.b); }
     else if (m.t === "sp") { const f = fighters.find(o => o.id === i); if (f && !f.dead) special(f); }
@@ -183,7 +184,7 @@ const Net = (() => {
     peer.on("open", () => {
       const conn = peer.connect(PREFIX + c, { reliable: true, serialization: "json" });
       hostConn = conn;
-      conn.on("open", () => { send(conn, { t: "hello" }); });
+      conn.on("open", () => { send(conn, { t: "hello", n: Profile.name }); });
       conn.on("data", clientData);
       conn.on("close", () => { if (online && online.role === "client" || state === "lobby") { leave(); notice = "The host closed the room."; state = "menu"; } });
       conn.on("error", () => {});

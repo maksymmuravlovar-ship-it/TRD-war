@@ -51,7 +51,7 @@ const TouchUI = (() => {
   try { saved = localStorage.getItem("trd-device"); } catch (e) {}
   if (web) { if (saved) setDevice(saved); else { setDevice(looksPhone ? "phone" : "pc"); try { localStorage.removeItem("trd-device"); } catch (e) {} chooser.style.display = "flex"; } }
   setInterval(() => {
-    devBtn.style.display = web && state === "menu" ? "block" : "none";
+    devBtn.style.display = "none";   // la opcion esta en Settings
     codeBtn.style.display = on && state === "online" ? "block" : "none";
     rotate.style.display = on && window.innerHeight > window.innerWidth && chooser.style.display !== "flex" ? "flex" : "none";
     if (on && state === "menu") twoPlayer = false;   // en un movil no hay segundo jugador

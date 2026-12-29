@@ -1,6 +1,6 @@
 ﻿// Service worker de TRD: primero red (asi las actualizaciones llegan solas), y si no hay red usa la copia guardada.
 const CACHE = "trd-v1";
-const CORE = ["./", "index.html", "game.js", "net.js", "touch.js", "lib/peerjs.min.js", "menu-bg.jpg", "icon.png", "icon-192.png", "manifest.json"];
+const CORE = ["./", "index.html", "game.js", "net.js", "touch.js", "profile.js", "lib/peerjs.min.js", "menu-bg.jpg", "icon.png", "icon-192.png", "manifest.json"];
 self.addEventListener("install", e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(CORE)).then(() => self.skipWaiting())); });
 self.addEventListener("activate", e => {
   e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim()));
