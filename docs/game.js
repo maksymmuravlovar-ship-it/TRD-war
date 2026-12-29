@@ -451,7 +451,7 @@ function makeGroundCanvas(g) {
 // Sortea el bioma de la partida (distinto al anterior si se puede)
 let lastBiome = null;
 function pickBiome() {
-  const ids = mission === "m1" ? ["forest"] : Object.keys(BIOMES).filter(k => k !== lastBiome);
+  const ids = mission === "m1" ? ["forest"] : mission === "creative" ? [creativeMap] : Object.keys(BIOMES).filter(k => k !== lastBiome);
   biomeId = ids[Math.floor(Math.random() * ids.length)];
   if (mission !== "m1") lastBiome = biomeId;
   biome = BIOMES[biomeId];
@@ -636,7 +636,7 @@ function resetGun(f) {
 }
 function reset() {
   pickBiome();
-  daytime = Math.random() < DAY_CHANCE;
+  daytime = mission === "creative" ? creativeDay : Math.random() < DAY_CHANCE;
   player = makeFighter(WW / 2, WH / 2, selected);
   p2 = twoPlayer ? makeFighter(WW / 2 + 45, WH / 2, selected2) : null;
   player.id = 0; if (p2) p2.id = 1;
@@ -646,7 +646,51 @@ function reset() {
   buildWorld();
   wave = 1; playTime = 0; kills = 0; score = 0; missionWon = false;
   spawnTimer = 1.5;
+  station = []; dummies = [];
+  if (mission === "creative") setupCreative();
   updateCamera();
+}
+
+// ---------- Modo creativo: campo de pruebas ----------
+let creativeMap = "forest", creativeDay = true, station = [], dummies = [];
+const CREATIVE_HURT = 25;   // vida que quita la tecla H (para probar comida y botiquines)
+function setupCreative() {
+  const cx = WW / 2, cy = WH / 2, clear = (x, y) => Math.abs(x - cx) < 340 && Math.abs(y - cy) < 250;
+  // despejar el campo de pruebas
+  world.items = world.items.filter(it => !clear(it.x, it.y));
+  world.bushes = world.bushes.filter(b => !clear(b.it.x, b.it.y));
+  world.solids = world.solids.filter(o => o.circle ? !clear(o.cx, o.cy) : !clear((o.x0 + o.x1) / 2, o.y1));
+  // un enemigo de cada tipo, delante y quietos
+  dummies = ["grunt", "runner", "tank", "rifle", "shotgun"].map((type, i) => ({ type, x: cx + 230, y: cy - 170 + i * 80, ref: null, wait: 0 }));
+  // todas las armas, su municion, comida y botiquin en el suelo
+  const at = (dx, dy, o) => ({ spec: Object.assign({ x: cx + dx, y: cy + dy, t: 1e9 }, o), ref: null, wait: 0 });
+  station = [];
+  [0, 1, 2, 3].forEach((w, i) => {
+    station.push(at(-220, -130 + i * 62, { kind: "gun", w, ammo: MAG_BY_WEAPON[w] }));
+    station.push(at(-150, -130 + i * 62, { kind: "ammo", w }));
+  });
+  ["snickers", "apple", "med"].forEach((kind, i) => station.push(at(-70 + i * 70, 140, { kind })));
+  for (const f of fighters) f.hp = Math.round(f.maxHp / 2);   // a media vida para poder probar la comida
+  updateCreative(0);
+}
+function updateCreative(dt) {
+  for (const d of dummies) {   // los enemigos muertos vuelven a su sitio a los 2 s
+    if (d.ref && d.ref.hp > 0) continue;
+    if (d.ref) { d.ref = null; d.wait = 2; }
+    if ((d.wait -= dt) > 0) continue;
+    wave = 1;
+    spawnEnemy();
+    const e = enemies[enemies.length - 1], tank = d.type === "tank";
+    Object.assign(e, { type: d.type, x: d.x, y: d.y, hp: tank ? 9 : 2, maxHp: tank ? 9 : 2, r: tank ? 19 : 13, dummy: true, moving: false, keep: 0 });
+    d.ref = e;
+  }
+  for (const it of station) {   // lo que se recoge reaparece
+    if (it.ref && it.ref.t > 0 && pickups.includes(it.ref)) { if (it.ref.kind === "gun") it.ref.ammo = MAG_BY_WEAPON[it.ref.w]; continue; }
+    if (it.ref) { it.ref = null; it.wait = 1.5; }
+    if ((it.wait -= dt) > 0) continue;
+    it.ref = Object.assign({}, it.spec); pickups.push(it.ref);
+  }
+  for (const f of fighters) { f.mags = f.hasGun ? Math.max(f.mags, spareMags(f.char)) : f.mags; f.drones = DRONES_TOTAL; }   // municion y drones sin limite
 }
 
 function spawnEnemy() {
@@ -889,6 +933,7 @@ function update(dt) {
     vsTime -= dt;
     if (vsTime <= 0) { vsTime = 0; state = "over"; return; }
   }
+  if (mission === "creative") { updateCreative(dt); spawnTimer = 1; }
   spawnTimer -= dt;
   if (spawnTimer <= 0 && !isVersus()) {
     const cap = Math.min(18, 5 + Math.floor(wave * 1.5));
@@ -935,6 +980,7 @@ function update(dt) {
     if (e.hp < e.lastHp && e.hp > 0 && e.sayT <= 0) { float(e.x, e.y - 38, pickLine(HURT_LINES), "#ffd9a0"); e.sayT = 1.1; }
     e.lastHp = e.hp;
     const T = pickTarget(e); e.tgt = T;
+    if (e.dummy) { e.hit = Math.max(0, e.hit - dt); continue; }   // creativo: quieto y sin atacar
     const dReal = Math.hypot(T.x - e.x, T.y - e.y);
     // Si estas escondido en un arbusto solo te ven de muy cerca; si no, van a donde te vieron por ultima vez
     const sees = enemyCanSee(e, T);   // campo de vision: cono hacia donde mira, tapado por obstaculos
@@ -1462,6 +1508,11 @@ function drawHUD() {
     ctx.font = "bold 40px Impact, sans-serif"; ctx.fillStyle = "#000"; ctx.fillText(biome.name + (daytime ? " · DAY" : " · NIGHT"), W / 2 + 2, 92);
     ctx.fillStyle = "#ffe27a"; ctx.fillText(biome.name + (daytime ? " · DAY" : " · NIGHT"), W / 2, 90); ctx.globalAlpha = 1;
   }
+  if (mission === "creative") {
+    ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillStyle = "#000a"; ctx.fillRect(W / 2 - 235, 8, 470, 26);
+    ctx.font = "bold 13px sans-serif"; ctx.fillStyle = "#7ad0ff";
+    ctx.fillText("CREATIVE · H = lose " + CREATIVE_HURT + " HP · Esc = change character", W / 2, 21);
+  }
   if (mission === "m1") {   // objetivos de la mision
     const okK = kills >= M1_KILLS, okT = playTime >= M1_TIME;
     ctx.textAlign = "center"; ctx.textBaseline = "top";
@@ -1633,7 +1684,7 @@ function drawPickup(p) {
   } else if (p.kind === "ammo") {
     ctx.fillStyle = "#4a5a2a"; rr(p.x - 13, p.y - 10, 26, 18, 3); ctx.fill();
     ctx.fillStyle = "#d8b04a"; for (let i = -1; i <= 1; i++) ctx.fillRect(p.x + i * 7 - 2, p.y - 15, 4, 7);
-    ctx.fillStyle = "#fff"; ctx.font = "bold 9px sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(p.w === 3 ? "12GA" : "AK", p.x, p.y);
+    ctx.fillStyle = "#fff"; ctx.font = "bold 9px sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(["AK", "9mm", "MP5", "12GA"][p.w], p.x, p.y);
   } else if (FOOD[p.kind]) drawItemIcon(p.kind, p.x, p.y - 2, 26);
   else drawItemIcon("medkit", p.x, p.y - 6, 38);
 }
@@ -1766,7 +1817,7 @@ function drawSettings() {
   drawButton(BACK_BTN);
 }
 function inRect(c) { return mouse.x > c.x && mouse.x < c.x + c.w && mouse.y > c.y && mouse.y < c.y + c.h; }
-const pauseButtons = () => (online || mission !== "free") ? BUTTONS.filter(b => b.id !== "change") : BUTTONS;   // online y en misiones no se puede cambiar de personaje
+const pauseButtons = () => (online || (mission !== "free" && mission !== "creative")) ? BUTTONS.filter(b => b.id !== "change") : BUTTONS;   // online y en misiones no se puede cambiar de personaje
 function drawButtons() {
   const list = pauseButtons();
   list.forEach((b, i) => { b.y = 190 + i * 66; });
@@ -1888,14 +1939,14 @@ function drawWarMenu(phase = "missions") {
   ctx.fillStyle = "#e6b800"; ctx.font = "bold 22px monospace";
   ctx.fillText("★  OPERATION FIDI MIDI  ★", W / 2, 140);
   ctx.fillStyle = "#cfd8c4"; ctx.font = "bold 18px monospace";
-  ctx.fillText(phase === "chars" ? (mission === "m1" ? "MISSION 1 · FOREST AMBUSH" : "FREE PLAY · RANDOM MAP") : "MISSION: hold the line, the Russians Z come when they please", W / 2, 176);
+  ctx.fillText(phase === "chars" ? (mission === "m1" ? "MISSION 1 · FOREST AMBUSH" : mission === "creative" ? "CREATIVE · " + BIOMES[creativeMap].name : "FREE PLAY · RANDOM MAP") : "MISSION: hold the line, the Russians Z come when they please", W / 2, 176);
   ctx.fillStyle = "#8fa37a"; ctx.font = "14px monospace";
   ctx.fillText(phase === "missions" ? "Pick a mode (1 / 2 players), then choose your mission" : twoPlayer ? "Pick a soldier for each player, then press READY   ·   Esc = back" : (moveStr(b1) + " move  ·  mouse aim  ·  hold click to attack  ·  Esc pause"), W / 2, 204);
   // Linea tipo "sello"
   ctx.strokeStyle = "#4a6a4a"; ctx.lineWidth = 2;
   ctx.beginPath(); ctx.moveTo(150, 228); ctx.lineTo(810, 228); ctx.stroke();
   ctx.fillStyle = "#ffe27a"; ctx.font = "bold 22px monospace";
-  ctx.fillText(phase === "missions" ? "[ SELECT YOUR MISSION ]" : twoPlayer ? "[ SELECT YOUR SOLDIERS ]" : "[ SELECT YOUR SOLDIER ]", W / 2, 256);
+  ctx.fillText(phase === "map" ? "[ SELECT THE MAP ]" : phase === "missions" ? "[ SELECT YOUR MISSION ]" : twoPlayer ? "[ SELECT YOUR SOLDIERS ]" : "[ SELECT YOUR SOLDIER ]", W / 2, 256);
 }
 
 function draw() {
@@ -2005,11 +2056,22 @@ function drawCrosshair() {
 
 // ---------- Seleccion de mision (menu principal) ----------
 const MISSION_CARDS = [
-  { id: "m1", x: 60, y: 275, w: 400, h: 290, title: "MISSION 1", sub: "Forest Ambush", col: "#3ddc55",
+  { id: "m1", x: 30, y: 275, w: 290, h: 290, title: "MISSION 1", sub: "Forest Ambush", col: "#3ddc55",
     lines: ["Map: the Forest", "Kill " + M1_KILLS + " Russians", "Survive " + (M1_TIME / 60) + " minutes", "Medkits go to your inventory"] },
-  { id: "free", x: 500, y: 275, w: 400, h: 290, title: "FREE PLAY", sub: "Normal mode", col: "#ffe27a",
+  { id: "free", x: 335, y: 275, w: 290, h: 290, title: "FREE PLAY", sub: "Normal mode", col: "#ffe27a",
     lines: ["Random map", "Kill as many enemies as you can", "Survive as long as you can", "Change character any time"] },
+  { id: "creative", x: 640, y: 275, w: 290, h: 290, title: "CREATIVE", sub: "Test range", col: "#7ad0ff",
+    lines: ["Choose the map", "Try every weapon and food", "Enemies stand still", "Change character any time"] },
 ];
+const MAP_BTNS = Object.keys(BIOMES).map((id, i) => ({ id, label: BIOMES[id].name, x: 50 + i * 220, y: 300, w: 200, h: 90 }));
+const TIME_BTN = { label: "", x: 330, y: 430, w: 300, h: 54 };
+function drawMapSelect() {
+  for (const b of MAP_BTNS) drawButton(b, 26);
+  TIME_BTN.label = "Time: " + (creativeDay ? "DAY" : "NIGHT");
+  drawButton(TIME_BTN, 22);
+  ctx.fillStyle = "#cfd8c4"; ctx.font = "bold 15px monospace"; ctx.textAlign = "center"; ctx.fillText("Pick day or night, then click a map", W / 2, 510);
+  drawButton(CHAR_BACK, 18);
+}
 const CHAR_BACK = { label: "◀ Back", x: 20, y: 52, w: 130, h: 40 };
 function drawMissionCards() {
   ctx.textAlign = "center"; ctx.textBaseline = "middle";
@@ -2018,11 +2080,11 @@ function drawMissionCards() {
     ctx.fillStyle = hover ? "#2c4a2c" : "#1b2a1b"; rr(c.x, c.y, c.w, c.h, 16); ctx.fill();
     ctx.strokeStyle = hover ? c.col : "#4a6a4a"; ctx.lineWidth = hover ? 5 : 3; rr(c.x, c.y, c.w, c.h, 16); ctx.stroke();
     const cx = c.x + c.w / 2;
-    ctx.fillStyle = c.col; ctx.font = "bold 38px Impact, sans-serif"; ctx.fillText(c.title, cx, c.y + 42);
+    ctx.fillStyle = c.col; ctx.font = "bold 38px Impact, sans-serif"; ctx.fillText(c.title, cx, c.y + 42, c.w - 20);
     ctx.fillStyle = "#fff"; ctx.font = "bold 22px sans-serif"; ctx.fillText(c.sub, cx, c.y + 86);
     ctx.fillStyle = "#4a6a4a"; ctx.fillRect(c.x + 40, c.y + 108, c.w - 80, 2);
-    ctx.fillStyle = "#cfd8c4"; ctx.font = "17px sans-serif";
-    c.lines.forEach((l, i) => ctx.fillText(l, cx, c.y + 140 + i * 28));
+    ctx.fillStyle = "#cfd8c4"; ctx.font = "16px sans-serif";
+    c.lines.forEach((l, i) => ctx.fillText(l, cx, c.y + 140 + i * 28, c.w - 16));
     ctx.fillStyle = hover ? c.col : "#8aa08a"; ctx.font = "bold 18px sans-serif"; ctx.fillText("▶ CLICK TO CHOOSE", cx, c.y + c.h - 26);
   }
 }
@@ -2047,6 +2109,9 @@ function loop(now) {
     const realW = W; W = BW; ctx.save(); ctx.translate(OFFX, 0);   // menus: centrados en el ancho base
     if (state === "online" || state === "lobby") {
       Net.drawScreen();
+    } else if (state === "mapselect") {
+      drawWarMenu("map");
+      drawMapSelect();
     } else if (state === "charselect") {
       drawWarMenu("chars");
       drawCards(false);
@@ -2144,8 +2209,15 @@ canvas.addEventListener("mousedown", ev => {
     if (c2) { switchCharacter(c2.id, p2); state = "play"; lockMouse(); }
     return;
   }
+  if (state === "mapselect") {
+    const m = MAP_BTNS.find(inRect);
+    if (inRect(CHAR_BACK)) state = "menu";
+    else if (inRect(TIME_BTN)) creativeDay = !creativeDay;
+    else if (m) { creativeMap = m.id; state = "charselect"; }
+    return;
+  }
   if (state === "charselect") {   // elegir personaje(s) despues de elegir la mision
-    if (inRect(CHAR_BACK)) { state = "menu"; return; }
+    if (inRect(CHAR_BACK)) { state = mission === "creative" ? "mapselect" : "menu"; return; }
     const c = CARDS.find(inRect);
     if (c) { selected = c.id; return; }
     const c2 = twoPlayer && CARDS2.find(inRect);
@@ -2159,7 +2231,7 @@ canvas.addEventListener("mousedown", ev => {
     if (inRect(MODE2_BTN)) { twoPlayer = true; return; }
     if (inRect(ONLINE_BTN)) { Net.open(); return; }
     const mc = MISSION_CARDS.find(inRect);
-    if (mc) { mission = mc.id; state = "charselect"; }   // elegir mision -> pantalla de personaje
+    if (mc) { mission = mc.id; state = mission === "creative" ? "mapselect" : "charselect"; }   // elegir mision -> pantalla de personaje
     return;
   }
   lockMouse();
@@ -2189,7 +2261,8 @@ window.addEventListener("keydown", ev => {
     if (state === "play") { state = "pause"; mouse.down = false; for (const key in keys) keys[key] = false; }
     else if (state === "pause") { if (performance.now() - lockLostAt > 250) { state = "play"; lockMouse(); } }
     else if (state === "pausechar") state = "pause";
-    else if (state === "charselect") state = "menu";
+    else if (state === "charselect") state = mission === "creative" ? "mapselect" : "menu";
+    else if (state === "mapselect") state = "menu";
     else if (state === "settings") { saveSettings(); state = settingsBack; }
   }
   if (["arrowup", "arrowdown", "arrowleft", "arrowright", " ", "backspace", "tab"].includes(k)) ev.preventDefault();
@@ -2206,6 +2279,7 @@ window.addEventListener("keydown", ev => {
       if (/^[1-4]$/.test(k)) invDo(player, "use", +k - 1);
     }
   }
+  if (!ev.repeat && k === "h" && state === "play" && mission === "creative" && !online) for (const f of fighters) f.hp = Math.max(1, f.hp - CREATIVE_HURT);
   // Habilidades: tecla del J2 y tecla del J1 (en solitario, Espacio tambien vale para el J1)
   if (!ev.repeat && online) { if (state === "play" && (k === b1.ability || k === " ")) Net.ability(); }
   else if (!ev.repeat) {
