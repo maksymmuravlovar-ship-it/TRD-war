@@ -6,7 +6,7 @@ const Net = (() => {
   const PREFIX = "trdwar-";                 // id de sala en el servidor de PeerJS = PREFIX + codigo
   const COLORS = ["#ffe27a", "#7ad0ff", "#ff8a8a", "#9cff9c"];
   const SNAP_DT = 0.05, INPUT_DT = 1 / 30;
-  const SFX_EVENTS = ["rifle", "enemyGun", "shotgun", "hit", "die", "hurt", "boom", "swing", "clang", "reload", "whiz"];
+  const SFX_EVENTS = ["rifle", "silenced", "enemyGun", "shotgun", "hit", "die", "hurt", "boom", "swing", "clang", "reload", "whiz"];
 
   let peer = null, hostConn = null, code = "", typed = "", status = "", notice = "";
   let slots = [null, null, null, null];     // anfitrion: { id, c, conn }
@@ -117,7 +117,7 @@ const Net = (() => {
     hookSfx();
     overSent = false; snapT = 0;
     sendAll({
-      t: "start", mode, biome: biomeId,
+      t: "start", mode, biome: biomeId, day: daytime ? 1 : 0,
       items: world.items.map(it => [it.name, it.x, it.y, it.w, it.h, it.kind]),
       bushes: world.bushes.map(b => [world.items.indexOf(b.it), b.ex, b.ey, b.rx, b.ry]),
       solids: world.solids,
@@ -139,14 +139,14 @@ const Net = (() => {
       t: "s", pt: Math.floor(playTime), k: kills, sc: score, vt: Math.ceil(vsTime),
       f: fighters.map(o => ({
         i: o.id, x: r(o.x), y: r(o.y), a: +o.angle.toFixed(2), hp: Math.ceil(o.hp), mh: o.maxHp, d: o.dead ? 1 : 0, h: o.hurt > 0 ? 1 : 0,
-        mv: o.moving ? 1 : 0, sw: o.swingT > 0 ? +o.swingT.toFixed(2) : 0, c: o.char, wi: o.weaponIdx, am: o.ammo, rl: o.reloadT > 0 ? 1 : 0,
+        mv: o.moving ? 1 : 0, sw: o.swingT > 0 ? +o.swingT.toFixed(2) : 0, c: o.char, wi: o.weaponIdx, am: o.ammo, mg: o.mags, dn: o.drones, fs: o.fists ? 1 : 0, hg: o.hasGun ? 1 : 0, rl: o.reloadT > 0 ? 1 : 0,
         cd: +o.cd.toFixed(1), dr: o.drone ? [r(o.drone.x), r(o.drone.y), +o.drone.t.toFixed(1), +o.drone.age.toFixed(1)] : 0,
-        rt: Math.ceil(o.rt || 0), k: o.kills || 0, de: o.deaths || 0, ht: +(o.healT || 0).toFixed(1), iv: o.inv.map(x => x === "medkit" ? "m" : x === "drone" ? "d" : "-").join(""),
+        rt: Math.ceil(o.rt || 0), k: o.kills || 0, de: o.deaths || 0, ht: +(o.healT || 0).toFixed(1), iv: o.inv.map(x => x === "medkit" ? "m" : x === "drone" ? "d" : x === "snickers" ? "s" : x === "apple" ? "a" : "-").join(""),
       })),
       e: enemies.map(e => [e.id, r(e.x), r(e.y), e.type, Math.ceil(e.hp), e.maxHp, e.moving === false ? 0 : 1, e.hit > 0 ? 1 : 0, e.tgt ? e.tgt.id : -1]),
       b: bullets.map(b => [r(b.x), r(b.y), r(b.vx), r(b.vy)]),
       eb: enemyBullets.map(b => [r(b.x), r(b.y), r(b.vx), r(b.vy)]),
-      p: pickups.map(p => [r(p.x), r(p.y), +p.t.toFixed(1)]),
+      p: pickups.map(p => [r(p.x), r(p.y), +p.t.toFixed(1), p.kind, p.w, p.ammo]),
       ev: evq,
     };
     evq = [];
@@ -205,7 +205,7 @@ const Net = (() => {
   function startClient(m) {
     online = { role: "client", mode: m.mode, myId };
     netHost = false; twoPlayer = false; p2 = null; mission = m.mode === "m1" ? "m1" : "free"; missionWon = false;
-    biomeId = m.biome; biome = BIOMES[biomeId];
+    biomeId = m.biome; biome = BIOMES[biomeId]; daytime = !!m.day;
     groundCv = biome.gen ? makeGroundCanvas(biome.gen) : grassImg; medkitImg = getImg(biome.med); biomeBanner = 3;
     world = { items: m.items.map(a => ({ name: a[0], im: getImg(a[0]), x: a[1], y: a[2], w: a[3], h: a[4], kind: a[5] })), solids: m.solids, bushes: [] };
     world.bushes = m.bushes.map(a => { const b = { it: world.items[a[0]], ex: a[1], ey: a[2], rx: a[3], ry: a[4] }; b.it.bush = b; return b; });
@@ -230,11 +230,11 @@ const Net = (() => {
       ids.add(a.i);
       const wasDead = o.dead;
       if (o === player && a.hp < o.hp) shake = Math.max(shake, 5);
-      o.hp = a.hp; o.maxHp = a.mh; o.dead = !!a.d; o.hurt = a.h ? 0.2 : 0; o.swingT = a.sw; o.weaponIdx = a.wi; o.ammo = a.am; o.reloadT = a.rl ? 1 : 0;
+      o.hp = a.hp; o.maxHp = a.mh; o.dead = !!a.d; o.hurt = a.h ? 0.2 : 0; o.swingT = a.sw; o.weaponIdx = a.wi; o.ammo = a.am; o.mags = a.mg; o.drones = a.dn; o.fists = !!a.fs; o.hasGun = !!a.hg; o.reloadT = a.rl ? 1 : 0;
       o.cd = a.cd; o.rt = a.rt; o.kills = a.k; o.deaths = a.de; o.speed = (CHAR_STATS[a.c] || CHAR_STATS.sergiy).speed;
       if (o.char !== a.c) o.char = a.c;
       o.healT = a.ht || 0;
-      if (a.iv) o.inv = Array.from(a.iv, c => c === "m" ? "medkit" : c === "d" ? "drone" : null);
+      if (a.iv) o.inv = Array.from(a.iv, c => c === "m" ? "medkit" : c === "d" ? "drone" : c === "s" ? "snickers" : c === "a" ? "apple" : null);
       o.drone = a.dr ? { x: a.dr[0], y: a.dr[1], t: a.dr[2], age: a.dr[3], rot: (o.drone ? o.drone.rot : 0) + 20 } : null;
       if (o === player) {
         if (o.dead || wasDead || Math.hypot(a.x - o.x, a.y - o.y) > 250) { o.x = a.x; o.y = a.y; }   // al reaparecer o si hay mucha diferencia, se acepta la posicion del anfitrion
@@ -251,7 +251,7 @@ const Net = (() => {
     });
     bullets = m.b.map(a => ({ x: a[0], y: a[1], vx: a[2], vy: a[3], color: "#ffd24a" }));
     enemyBullets = m.eb.map(a => ({ x: a[0], y: a[1], vx: a[2], vy: a[3] }));
-    pickups = m.p.map(a => ({ x: a[0], y: a[1], t: a[2] }));
+    pickups = m.p.map(a => ({ x: a[0], y: a[1], t: a[2], kind: a[3], w: a[4], ammo: a[5] }));
     for (const ev of m.ev) {   // efectos (particulas, textos, sonidos) que ocurrieron en el anfitrion
       if (ev[0] === "p") puff(ev[1], ev[2], ev[3], ev[4]);
       else if (ev[0] === "f") float(ev[1], ev[2], ev[3], ev[4]);

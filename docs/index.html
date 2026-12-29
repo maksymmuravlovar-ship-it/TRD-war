@@ -22,7 +22,7 @@
 </head>
 <body>
 <canvas id="game" width="960" height="600"></canvas>
-<button id="installBtn">⬇ Instalar juego</button>
+<button id="installBtn">⬇ Install game</button>
 <div id="installHelp"><div><p id="installHelpText"></p><button id="installHelpClose">OK</button></div></div>
 <script>
 // Boton "Instalar juego": solo en la version web (no en la app Electron ni si ya esta instalado)
@@ -40,8 +40,8 @@
   if (ios) wantBtn = true;   // iOS no tiene el aviso automatico: mostramos instrucciones
   btn.onclick = async () => {
     if (deferred) { deferred.prompt(); await deferred.userChoice; deferred = null; return; }
-    txt.textContent = ios ? "En Safari pulsa el boton Compartir y luego «Anadir a pantalla de inicio»."
-                          : "Usa el menu de tu navegador (⋮ o el icono de instalar en la barra de direcciones) y elige «Instalar TRD».";
+    txt.textContent = ios ? "In Safari, tap the Share button and then «Add to Home Screen»."
+                          : "Open your browser menu (⋮ or the install icon in the address bar) and choose «Install TRD».";
     help.style.display = "flex";
   };
   document.getElementById("installHelpClose").onclick = () => { help.style.display = "none"; };

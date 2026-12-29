@@ -24,8 +24,32 @@ const WEAPONS = [
   { name: "AK-47", unlock: 1, delay: 0.16, dmg: 2, speed: 850, pellets: 1, spread: 0.05, pierce: 0, color: "#ffd24a" },
   // El operador de drones lleva una pistola debil (su arma principal es el dron)
   { name: "Pistol", unlock: 1, delay: 0.28, dmg: 1.5, speed: 800, pellets: 1, spread: 0.03, pierce: 0, color: "#ffd24a" },
+  // MP5-SD (Pozdnikov): subfusil con silenciador, muy rapido
+  { name: "MP5-SD", unlock: 1, delay: 0.09, dmg: 1.34, speed: 800, pellets: 1, spread: 0.04, pierce: 0, color: "#ffe9a8", silent: true },
+  // Escopeta: la sueltan los soldados con escopeta
+  { name: "Shotgun", unlock: 1, delay: 0.8, dmg: 1, speed: 750, pellets: 6, spread: 0.17, pierce: 0, color: "#ffd24a", life: 0.45 },
 ];
-
+const MAG_BY_WEAPON = [24, 12, 30, 6];   // AK-47, pistola, MP5-SD, escopeta
+const GUN_DRAW = [5, 0, 8, 2];           // dibujo de cada arma (ver drawGun)
+const FOOD = { snickers: { name: "Snickers", heal: 12 }, apple: { name: "Apple", heal: 8 } };
+const MEDIC_KITS = 3;
+const MP5_MAG = 30, PISTOL_MAG = 12, DRONES_TOTAL = 3;   // balas por cargador y drones por partida
+const magSizeOf = char => MAG_BY_WEAPON[weaponFor(char)];
+const magSize = o => MAG_BY_WEAPON[o.weaponIdx];
+const spareMags = char => hasSidearm(char) ? 2 : 3;   // cargadores de repuesto: pistola 2, AK y MP5 3
+const weaponFor = id => id === "mp5" ? 2 : hasSidearm(id) ? 1 : 0;
+// punos (Pozdnikov): con la tecla de cambiar arma, o solos al quedarse sin municion
+const FISTS = { range: 46, dmg: 0.75, cd: 0.22, arc: 1.0, block: false, kb: 22 };
+// fists = usando cuerpo a cuerpo (pala, cuchillo o punos) en vez del arma de fuego
+const meleeOf = o => o.fists ? MELEE[o.char] || FISTS : undefined;
+const startsMelee = char => !!MELEE[char];
+const meleeName = char => char === "lopata" ? "Shovel" : char === "knife" ? "Knife" : "Fists";
+function toggleFists(f) {
+  if (!f || f.dead || !f.hasGun || !(f.char === "mp5" || MELEE[f.char])) return;
+  if (f.fists && f.ammo <= 0 && f.mags <= 0) { float(f.x, f.y - 45, "No ammo", "#ffd27a"); return; }
+  f.fists = !f.fists; f.reloadT = 0; f.swingT = 0; f.shotTimer = 0.2;
+  float(f.x, f.y - 45, f.fists ? meleeName(f.char) : WEAPONS[f.weaponIdx].name, "#ffe27a");
+}
 const keys = {};
 const mouse = { x: W / 2, y: H / 2, down: false };
 
@@ -45,8 +69,9 @@ const INV_THEMES = [
   { name: "Gray", frame: "#c4c4c4", panel: "#8c8c8c", slot: "#6a6a6a", line: "#dcdcdc" },
 ];
 const themeOf = () => INV_THEMES[settings.invTheme] || INV_THEMES[0];
-const ITEM_NAMES = { medkit: "Medkit (+" + MED_HEAL + " HP over " + MED_TIME + "s)", drone: "Kamikaze drone (locked)" };
+const ITEM_NAMES = { medkit: "Medkit (+" + MED_HEAL + " HP over " + MED_TIME + "s)", drone: "Kamikaze drone (locked)", snickers: "Snickers (+12 HP)", apple: "Apple (+8 HP)" };
 function invNew(char) { const a = new Array(INV_SIZE).fill(null); if (char === "operator") a[0] = "drone"; return a; }
+function invStart(char) { const a = invNew(char); if (char === "medic") a.fill("medkit", 0, MEDIC_KITS); return a; }
 function invAdd(f, id) { for (let i = 0; i < INV_SIZE; i++) if (!f.inv[i]) { f.inv[i] = id; return true; } return false; }
 const invCount = (f, id) => f.inv.filter(x => x === id).length;
 // al cambiar de personaje: el operador tiene el dron en el hueco 0; los demas no
@@ -61,7 +86,9 @@ function invSwap(f, a, b) {
   const t = f.inv[a]; f.inv[a] = f.inv[b]; f.inv[b] = t;
 }
 function invDropItem(f, it) {
-  if (it === "medkit") { pickups.push({ x: f.x, y: f.y + 16, t: 60, inv: true, noPick: f, noT: 1.5 }); float(f.x, f.y - 45, "Medkit dropped", "#ff8080"); }
+  if (it !== "medkit" && !FOOD[it]) return;
+  pickups.push({ kind: it === "medkit" ? "med" : it, x: f.x, y: f.y + 16, t: 60, noPick: f, noT: 1.5 });
+  float(f.x, f.y - 45, (FOOD[it] ? FOOD[it].name : "Medkit") + " dropped", "#ff8080");
 }
 function invDrop(f, i) {
   const it = f.inv[i]; if (!it || it === "drone" || f.dead) return;
@@ -78,25 +105,66 @@ function invApply(f, kind, a, b) {
   else if (kind === "swap") invSwap(f, a, b);
   else if (kind === "drop") invDrop(f, a);
   else if (kind === "pick") pickupNear(f);
+  else if (kind === "fists") toggleFists(f);
 }
-// recoger el botiquin del suelo mas cercano (hay que pulsar la tecla)
-function pickupNear(f) {
-  if (!f || f.dead || state !== "play") return;
+// recoger lo que haya mas cerca en el suelo (hay que pulsar la tecla)
+function nearestPickup(f) {
   let best = null, bd = 1e9;
   for (const p of pickups) {
     if (!(p.t > 0) || (p.noPick === f && p.noT > 0)) continue;
     const d = Math.hypot(f.x - p.x, f.y - p.y);
     if (d < f.r + 26 && d < bd) { best = p; bd = d; }
   }
-  if (!best) return;
-  if (invAdd(f, "medkit")) { best.t = 0; float(best.x, best.y - 10, "+1 Medkit", "#ff8080"); }
-  else float(f.x, f.y - 45, "Inventory full", "#ffd27a");
+  return best;
+}
+function pickupName(p) {
+  if (p.kind === "gun") return WEAPONS[p.w].name;
+  if (p.kind === "ammo") return WEAPONS[p.w].name + " ammo";
+  return FOOD[p.kind] ? FOOD[p.kind].name : "Medkit";
+}
+function pickupNear(f) {
+  if (!f || f.dead || state !== "play") return;
+  const p = nearestPickup(f);
+  if (!p) return;
+  const say = (t, c) => float(f.x, f.y - 45, t, c || "#ffe27a");
+  if (p.kind === "gun") takeGun(f, p, say);
+  else if (p.kind === "ammo") {
+    if (f.hasGun && f.weaponIdx === p.w) f.mags++; else f.bag[p.w] = (f.bag[p.w] || 0) + 1;
+    p.t = 0; say("+1 " + WEAPONS[p.w].name + " mag");
+  } else if (invAdd(f, p.kind === "med" || !p.kind ? "medkit" : p.kind)) { p.t = 0; say("+1 " + pickupName(p), "#7dff8a"); }
+  else say("Inventory full", "#ffd27a");
+}
+// coger un arma: si es la misma que llevas, le sacas las balas; si es otra, sueltas la tuya
+function takeGun(f, p, say) {
+  if (f.hasGun && f.weaponIdx === p.w) {
+    const n = Math.min(p.ammo, MAG_BY_WEAPON[p.w] - f.ammo);
+    if (n <= 0) { say(p.ammo ? "Already loaded" : "Empty gun", "#ffd27a"); return; }
+    f.ammo += n; p.ammo -= n; say("+" + n + " bullets");
+    if (p.ammo <= 0) p.t = 0;
+    return;
+  }
+  if (f.hasGun) {
+    pickups.push({ kind: "gun", w: f.weaponIdx, ammo: f.ammo, x: f.x, y: f.y + 16, t: 60, noPick: f, noT: 0.8 });
+    f.bag[f.weaponIdx] = f.mags;
+  }
+  f.weaponIdx = p.w; f.ammo = p.ammo; f.mags = f.bag[p.w] || 0; f.hasGun = true; f.fists = false;
+  f.reloadT = 0; f.shotTimer = 0.3; f.heat = 0; p.t = 0;
+  say(WEAPONS[p.w].name);
+}
+// lo que suelta un enemigo al morir
+function dropLoot(e) {
+  const add = (o, dx, dy) => { const p = Object.assign({ x: e.x + dx, y: e.y + dy, t: 25 }, o); resolveSolids(p, 14); pickups.push(p); };
+  const w = e.type === "rifle" ? 0 : e.type === "shotgun" ? 3 : -1;   // solo los armados dejan arma y municion
+  if (w >= 0) { add({ kind: "gun", w, ammo: MAG_BY_WEAPON[w] }, -22, 0); add({ kind: "ammo", w }, 22, 6); }
+  if (Math.random() < 0.25) add({ kind: Math.random() < 0.5 ? "snickers" : "apple" }, 0, 24);
+  // en 2 jugadores los botiquines los pone el medico (salvo en la Mision 1)
+  if ((!twoPlayer || mission === "m1") && Math.random() < (mission === "m1" ? 0.18 : 0.15)) add({ kind: "med" }, 0, -22);
 }
 const fmtTime = t => Math.floor(t / 60) + ":" + String(Math.floor(t % 60)).padStart(2, "0");
 let shake = 0;
 
 let selected = "sergiy";   // personaje elegido: "sergiy" | "lopata" | "knife"
-const CHAR_STATS = { sergiy: { hp: 100, speed: 190 }, lopata: { hp: 150, speed: 215 }, knife: { hp: 200, speed: 240 }, operator: { hp: 100, speed: 200 }, medic: { hp: 100, speed: 205 } };
+const CHAR_STATS = { sergiy: { hp: 100, speed: 190 }, lopata: { hp: 150, speed: 215 }, knife: { hp: 200, speed: 240 }, operator: { hp: 100, speed: 200 }, medic: { hp: 100, speed: 205 }, mp5: { hp: 100, speed: 205 } };
 const MEDKIT_CD = 15;
 const hasSidearm = id => id === "operator" || id === "medic";   // llevan pistola en vez de AK
 // armas cuerpo a cuerpo: alcance, daño, tiempo entre golpes, arco, si desvia balas, empuje
@@ -189,6 +257,11 @@ const Sfx = (() => {
       tone(150 * r(), 38, 0.2, 0.8, "sine", 0.4);                // golpe grave
       noise(0.05, 0.12, 4500, "bandpass", 3, 3000, 0, 0.32);     // casquillo al suelo
     },
+    silenced(){   // disparo con silenciador: un "pfut" corto y el cerrojo
+      noise(0.09, 0.45, 1400 * r(), "lowpass", 0.8, 300, 0.15);
+      noise(0.03, 0.2, 3500, "bandpass", 3, 2500, 0);
+      tone(120 * r(), 55, 0.07, 0.25, "sine");
+    },
     enemyGun(){
       noise(0.03, 0.5, 5000, "highpass", 0.7, 2000, 0.8);
       noise(0.2, 0.45, 2500 * r(), "lowpass", 0.7, 350, 0.9);
@@ -251,8 +324,8 @@ function keyName(ev) {
 }
 // ---- Controles configurables (se guardan en localStorage) ----
 const DEFAULT_BINDS = {
-  p1: { up: "w", down: "s", left: "a", right: "d", reload: "r", ability: "q", medkit: "e", inv: "tab", pickup: "f" },
-  p2: { up: "arrowup", down: "arrowdown", left: "arrowleft", right: "arrowright", aimUp: "i", aimDown: "k", aimLeft: "j", aimRight: "l", attack: "enter", reload: "shift", ability: " ", medkit: "backspace", inv: "o", pickup: "p" },
+  p1: { up: "w", down: "s", left: "a", right: "d", reload: "r", ability: "q", medkit: "e", inv: "tab", pickup: "f", swap: "g" },
+  p2: { up: "arrowup", down: "arrowdown", left: "arrowleft", right: "arrowright", aimUp: "i", aimDown: "k", aimLeft: "j", aimRight: "l", attack: "enter", reload: "shift", ability: " ", medkit: "backspace", inv: "o", pickup: "p", swap: "u" },
 };
 const binds = { p1: Object.assign({}, DEFAULT_BINDS.p1), p2: Object.assign({}, DEFAULT_BINDS.p2) };
 try { const s = JSON.parse(localStorage.getItem("trd-binds") || "{}"); for (const p of ["p1", "p2"]) Object.assign(binds[p], s[p] || {}); } catch (e) {}
@@ -465,7 +538,11 @@ function segBlocked(x0, y0, x1, y1) {
 // ---- Campo de vision ----
 // Jugadores: cono hacia donde apuntan + circulo pequeño a su alrededor. Enemigos: cono hacia donde miran.
 // Troncos, arboles y casas tapan la vista (nadie ve ni dispara a traves de ellos).
-const V_RANGE = 320, V_HALF = Math.PI, V_NEAR = 320, DRONE_SIGHT = 170;   // tu vision: circulo de 320 px (V_HALF = PI = 360°)
+const V_HALF = Math.PI, DRONE_SIGHT = 170;
+// de noche ves un circulo de 320 px; de dia mucho mas y las sombras son grises
+const NIGHT_VIEW = 320, DAY_VIEW = 760, DAY_CHANCE = 0.4;
+let daytime = false;
+const viewRange = () => daytime ? DAY_VIEW : NIGHT_VIEW;   // tu vision: circulo de 320 px (V_HALF = PI = 360°)
 const E_RANGE = 420, E_HALF = 0.78, E_NEAR = 60;
 const angDiff = (a, b) => Math.atan2(Math.sin(a - b), Math.cos(a - b));
 // distancia hasta el primer obstaculo que tapa la vista en esa direccion (max si no hay)
@@ -513,6 +590,7 @@ function enemyCanSee(e, T) {
 }
 // ¿el combatiente v ve el punto (x, y)?
 function viewerSees(v, x, y) {
+  const V_RANGE = viewRange(), V_NEAR = V_RANGE;
   if (v.drone && Math.hypot(x - v.drone.x, y - v.drone.y) < DRONE_SIGHT) return true;
   const dx = x - v.x, dy = y - 9 - (v.y - 9), d = Math.hypot(dx, dy);
   if (d > V_RANGE) return false;
@@ -529,7 +607,7 @@ function visPoly(ox, oy, ang, half, range, near) {
   const obs = solidsNear(ox, oy, range + 8);
   const pts = [], push = (a, lim) => { const d = rayDist(ox, oy, a, lim, obs); pts.push([ox + Math.cos(a) * d, oy + Math.sin(a) * d]); };
   if (half >= Math.PI) {   // circulo completo: rayos en angulos fijos (no dependen de hacia donde apuntas, asi no tiembla)
-    const N = 240;
+    const N = range > 400 ? 420 : 240;
     for (let i = 0; i < N; i++) push(Math.PI * 2 * i / N, range);
     return pts;
   }
@@ -547,12 +625,18 @@ function makeFighter(x, y, char) {
   const st = CHAR_STATS[char];
   return {
     x, y, r: 14, hp: st.hp, maxHp: st.hp, angle: 0, speed: st.speed, hurt: 0, walk: 0, moving: false, char, cd: 0, drone: null,
-    ammo: MAG, reloadT: 0, heat: 0, shotTimer: 0, swingT: 0, weaponIdx: hasSidearm(char) ? 1 : 0,
-    inv: invNew(char), healT: 0,
+    ammo: startsMelee(char) ? 0 : magSizeOf(char), hasGun: !startsMelee(char), bag: {}, drones: DRONES_TOTAL, reloadT: 0, heat: 0, shotTimer: 0, swingT: 0, weaponIdx: weaponFor(char), mags: startsMelee(char) ? 0 : spareMags(char), fists: startsMelee(char),
+    gotKits: char === "medic", inv: invStart(char), healT: 0,
   };
+}
+function resetGun(f) {
+  const m = startsMelee(f.char);
+  f.weaponIdx = weaponFor(f.char); f.hasGun = !m; f.fists = m; f.bag = {};
+  f.ammo = m ? 0 : magSize(f); f.mags = m ? 0 : spareMags(f.char);
 }
 function reset() {
   pickBiome();
+  daytime = Math.random() < DAY_CHANCE;
   player = makeFighter(WW / 2, WH / 2, selected);
   p2 = twoPlayer ? makeFighter(WW / 2 + 45, WH / 2, selected2) : null;
   player.id = 0; if (p2) p2.id = 1;
@@ -638,18 +722,18 @@ function shoot(o) {
     const a = o.angle + (Math.random() - 0.5) * w.spread * 2 * (1 + o.heat * 3);
     bullets.push({
       x: tipX, y: tipY, vx: Math.cos(a) * w.speed, vy: Math.sin(a) * w.speed,
-      dmg: w.dmg, pierce: w.pierce, hit: new Set(), life: 1.2, color: w.color, owner: o,
+      dmg: w.dmg, pierce: w.pierce, hit: new Set(), life: w.life || 1.2, color: w.color, owner: o,
     });
   }
   puff(tipX, tipY, "#fff3b0", 2);
-  Sfx.rifle();
-  shake = Math.max(shake, 1.2);
+  if (w.silent) Sfx.silenced(); else if (w.pellets > 1) Sfx.shotgun(); else Sfx.rifle();
+  shake = Math.max(shake, w.silent ? 0.6 : 1.2);
 }
 
 // Golpe de pala: daña y empuja a los enemigos en un arco y desvía las balas enemigas
 function swingShovel(o) {
   o.swingT = SWING_TIME;
-  const M = MELEE[o.char], px = o.x, py = o.y - 9, RANGE = M.range;
+  const M = meleeOf(o), px = o.x, py = o.y - 9, RANGE = M.range;
   let hitAny = false;
   for (const e of enemies) {
     const d = Math.hypot(e.x - px, e.y - py);
@@ -723,19 +807,23 @@ function fighterAttack(o, fire, reload, dt) {
   o.shotTimer -= dt;
   o.swingT = Math.max(0, o.swingT - dt);
   if (o.drone) return;
-  const M = MELEE[o.char];
+  const M = meleeOf(o);
   if (M) {
     if (fire && o.shotTimer <= 0) { swingShovel(o); o.shotTimer = M.cd; }
     return;
   }
   if (o.reloadT > 0) {
     o.reloadT -= dt;
-    if (o.reloadT <= 0) { o.reloadT = 0; o.ammo = MAG; }
-  } else if (reload && o.ammo < MAG) { o.reloadT = RELOAD_TIME; Sfx.reload(); }
+    if (o.reloadT <= 0) { o.reloadT = 0; o.ammo = magSize(o); o.mags--; }
+  } else if (o.ammo <= 0 && o.mags <= 0) {   // sin municion: quien tiene cuerpo a cuerpo lo saca, los demas no pueden disparar
+    if (o.char === "mp5" || MELEE[o.char]) { o.fists = true; float(o.x, o.y - 45, "Out of ammo - " + meleeName(o.char).toLowerCase() + "!", "#ffd27a"); }
+    else if (fire && o.shotTimer <= 0) { o.shotTimer = 1; float(o.x, o.y - 45, "No ammo", "#ffd27a"); }
+  }
+  else if (((reload && o.ammo < magSize(o)) || o.ammo <= 0) && o.mags > 0) { o.reloadT = RELOAD_TIME; Sfx.reload(); }
   else if (fire && o.shotTimer <= 0 && o.ammo > 0) {
     shoot(o); o.ammo--; o.shotTimer = WEAPONS[o.weaponIdx].delay;
     o.heat = Math.min(1, o.heat + 0.1);
-    if (o.ammo === 0) { o.reloadT = RELOAD_TIME; Sfx.reload(); }
+    if (o.ammo === 0 && o.mags > 0) { o.reloadT = RELOAD_TIME; Sfx.reload(); }
   }
   if (!(fire && o.reloadT === 0)) o.heat = Math.max(0, o.heat - dt * 0.9);
 }
@@ -795,7 +883,7 @@ function update(dt) {
   // sube con el tiempo de juego: mejores tipos de enemigo y mas a la vez.
   playTime += dt;
   wave = 1 + Math.floor(playTime / 30);
-  for (const f of fighters) if (f.char === "medic" && !f.dead && f.cd <= 0 && invAdd(f, "medkit")) { f.cd = MEDKIT_CD; float(f.x, f.y - 45, "+1 Medkit", "#ff8080"); }   // el medico fabrica un botiquin cada 15 s
+
   if (mission === "m1" && !missionWon && kills >= M1_KILLS && playTime >= M1_TIME) { missionWon = true; best = Math.max(best, score); state = "over"; return; }   // mision cumplida
   if (isVersus()) {   // versus: sin enemigos, con cuenta atras
     vsTime -= dt;
@@ -916,9 +1004,7 @@ function update(dt) {
     puff(e.x, e.y, "#9aa38a", 14); Sfx.die();
     if (kills % 10 === 0) float(e.x, e.y - 20, "не надо!", "#7dff7d");
     else float(e.x, e.y - 30, pickLine(DEATH_LINES), "#ffd9a0");
-    // en 2 jugadores los medkits los pone el medico (salvo en la Mision 1, donde los enemigos sueltan botiquines para el inventario)
-    if ((!twoPlayer || mission === "m1") && Math.random() < (mission === "m1" ? 0.18 : 0.15)) { const p = { x: e.x, y: e.y, t: 25, inv: true };
-      resolveSolids(p, 14); pickups.push(p); }
+    dropLoot(e);
   }
   enemies = enemies.filter(e => e.hp > 0);
 
@@ -977,7 +1063,7 @@ const RESPAWN_TIME = 60;
 function respawn(t, mate) {
   t.dead = false; t.hp = t.maxHp; t.hurt = 0; t.drone = null;
   t.x = mate.x + 30; t.y = mate.y; resolveSolids(t, 9);
-  t.swingT = 0; t.ammo = MAG; t.reloadT = 0; t.heat = 0; t.shotTimer = 0.3; if (t === player) mouse.down = false;
+  t.swingT = 0; resetGun(t); t.reloadT = 0; t.heat = 0; t.shotTimer = 0.3; if (t === player) mouse.down = false;
   puff(t.x, t.y, "#9cff9c", 18); float(t.x, t.y - 40, "Respawned!", "#9cff9c");
 }
 
@@ -1009,11 +1095,17 @@ function droneBlast(x, y, owner) {
 }
 // Usar un botiquin del inventario (idx = hueco concreto, o -1 = el primero que haya)
 function useMedkit(f, idx = -1) {
-  if (!f || state !== "play" || f.dead || f.hp >= f.maxHp || f.healT > 0) return;
-  const i = idx >= 0 ? idx : f.inv.indexOf("medkit");
-  if (i < 0 || f.inv[i] !== "medkit") return;
-  f.inv[i] = null; f.healT = MED_TIME;   // empieza la curacion (5 s, te mueves mas lento)
-  float(f.x, f.y - 45, "Healing...", "#7dff8a");
+  if (!f || state !== "play" || f.dead || f.hp >= f.maxHp) return;
+  let i = idx >= 0 ? idx : f.inv.indexOf("medkit");
+  if (i < 0) i = f.inv.findIndex(x => FOOD[x]);   // sin botiquines, la tecla se come lo que haya
+  const it = f.inv[i];
+  if (FOOD[it]) {   // la comida cura al instante
+    f.inv[i] = null; f.hp = Math.min(f.maxHp, f.hp + FOOD[it].heal);
+    float(f.x, f.y - 45, "+" + FOOD[it].heal + " " + FOOD[it].name, "#7dff8a");
+  } else if (it === "medkit" && !(f.healT > 0)) {
+    f.inv[i] = null; f.healT = MED_TIME;   // empieza la curacion (5 s, te mueves mas lento)
+    float(f.x, f.y - 45, "Healing...", "#7dff8a");
+  }
 }
 // Habilidad especial: dron (operador) o medkit (medico)
 function special(o) {
@@ -1028,7 +1120,9 @@ function opSpace(o) {
   if (!o || o.dead || (state !== "play" && !online)) return;
   const d = o.drone;
   if (d) { if (d.age > 0.5) { droneBlast(d.x, d.y, o); o.drone = null; } }   // 2a pulsacion: detonar
+  else if (o.cd <= 0 && o.drones <= 0) { o.cd = 1; float(o.x, o.y - 45, "No drones left", "#ffd27a"); }
   else if (o.cd <= 0) {
+    o.drones--;
     o.drone = { x: o.x, y: o.y, vx: 0, vy: 0, t: DRONE_LIFE, age: 0, rot: 0 };
     o.cd = DRONE_CD; Sfx.swing(); float(o.x, o.y - 45, "Drone away!", "#9cd0ff");
   }
@@ -1098,6 +1192,15 @@ function drawGun(kind) {
     ctx.fillStyle = "#8a8f94"; ctx.fillRect(10, -4.5, 3, 9);
     ctx.fillStyle = "#d8dde1"; ctx.beginPath(); ctx.moveTo(13, -3); ctx.lineTo(36, -3); ctx.lineTo(44, 1); ctx.lineTo(13, 3); ctx.closePath(); ctx.fill();
     ctx.fillStyle = "#fff"; ctx.fillRect(14, -2.4, 22, 1);
+  } else if (kind === 8) {
+    // MP5-SD: culata retractil, cajon, cargador curvo y silenciador grueso
+    ctx.fillStyle = "#1b1b1b"; ctx.fillRect(-14, -3, 12, 2); ctx.fillRect(-14, 1, 12, 2); ctx.fillRect(-16, -4, 3, 9);   // culata
+    ctx.fillStyle = "#2a2d2f"; ctx.fillRect(-2, -4, 18, 8);                                   // cajon
+    ctx.fillStyle = "#151617"; rr(16, -4, 24, 8, 3); ctx.fill();                              // silenciador
+    ctx.fillStyle = "#4a4e52"; ctx.fillRect(18, -3, 20, 1.5); ctx.fillRect(2, -6, 3, 2); ctx.fillRect(14, -6, 2, 2);   // brillo y miras
+    ctx.fillStyle = "#202224";
+    ctx.beginPath(); ctx.moveTo(9, 4); ctx.lineTo(14, 4); ctx.lineTo(18, 15); ctx.lineTo(13, 16); ctx.closePath(); ctx.fill();   // cargador curvo
+    ctx.fillRect(0, 4, 4, 8);                                                                 // empunadura
   } else if (kind === 7) {
     // mando del dron: caja con pantalla, dos palancas y antena
     ctx.fillStyle = "#1a1a1a"; rr(6, -6, 18, 12, 3); ctx.fill();
@@ -1117,7 +1220,7 @@ function drawGun(kind) {
     ctx.fillStyle = "#444"; ctx.fillRect(10, -7, 12, 4);
   }
 }
-const MUZZLE = [40, 12];
+const MUZZLE = [40, 12, 36, 30];
 
 // o: { facing, walk, moving, angle, gun, kind, scale, flash }
 function drawHuman(x, y, o) {
@@ -1166,7 +1269,14 @@ function drawHuman(x, y, o) {
     for (const [bx, by, bw, bh] of [[-9,-12,3,2],[-7,-6,2,3],[-10,-1,3,2],[6,-13,3,2],[7,-7,2,3],[5,-2,3,2],[8,3,2,2],[-8,5,3,2]]) ctx.fillRect(bx, by, bw, bh);
     ctx.fillStyle = "#0d0f0e"; ctx.fillRect(-11, 6, 22, 3);   // cinturon
   }
-  if (o.kind !== "lopata" && o.kind !== "knife") {
+  if (o.kind === "raketa") {
+    ctx.fillStyle = p.vest; rr(-9.5, -13, 19, 20, 3); ctx.fill();
+    ctx.fillStyle = p.vestDark; ctx.fillRect(-9, -15, 3, 8); ctx.fillRect(6, -15, 3, 8);       // hombreras
+    ctx.fillStyle = "#b09a6c"; for (const bx of [-8, -2.5, 3]) ctx.fillRect(bx, -2, 5, 8);      // portacargadores
+    ctx.fillStyle = "#17191a"; ctx.fillRect(-6, -10, 4, 7); ctx.fillRect(2, -9, 4, 6); ctx.fillRect(-5, -15, 1, 6);   // radios y antena
+    ctx.fillStyle = "#5d5236"; ctx.fillRect(-11, 6.5, 22, 3);                                   // cinturon
+  }
+  if (o.kind !== "lopata" && o.kind !== "knife" && o.kind !== "raketa") {
     ctx.fillStyle = p.vest; rr(-9, -14, 18, 22, 3); ctx.fill();
     ctx.fillStyle = p.vestDark;
     ctx.fillRect(-7, -4, 4, 7); ctx.fillRect(-2, -4, 4, 7); ctx.fillRect(3, -4, 4, 7);
@@ -1197,6 +1307,11 @@ function drawHuman(x, y, o) {
     ctx.fillStyle = "#3a3f45"; ctx.fillRect(1, -27.8, 3, 1);             // brillo de las gafas
     ctx.fillStyle = "#141414"; ctx.beginPath(); ctx.arc(0, -26.5, 9, Math.PI, 0); ctx.fill();
     ctx.fillStyle = "#0c0c0c"; ctx.fillRect(3, -28.2, 9, 2.2);           // visera
+  } else if (o.kind === "raketa") {
+    // gafas de sol oscuras y gorra de beisbol caqui
+    ctx.fillStyle = "#0b0b0c"; rr(-0.5, -28.4, 9.6, 3.8, 1.5); ctx.fill(); ctx.fillRect(-6, -27.6, 6, 1.2);
+    ctx.fillStyle = p.helmet; ctx.beginPath(); ctx.arc(0, -27.5, 8.8, Math.PI, 0); ctx.fill();
+    ctx.fillStyle = "#6f6342"; ctx.fillRect(3, -29.4, 10, 2.4);
   } else if (o.kind === "player") {
     // gorro negro con dobladillo
     ctx.fillStyle = "#101010"; ctx.beginPath(); ctx.arc(0, -26, 8.8, Math.PI, 0); ctx.fill();
@@ -1215,6 +1330,7 @@ function drawHuman(x, y, o) {
   ctx.translate(0, -9);
   ctx.rotate(o.angle);
   if (Math.cos(o.angle) < 0) ctx.scale(1, -1);
+  if (o.punch) ctx.translate(o.punch, 0);
   ctx.save(); ctx.translate(8, 0); drawGun(o.gun); ctx.restore();
   ctx.fillStyle = p.sleeve; rr(-2, -3.5, 16, 7, 3); ctx.fill();
   ctx.fillStyle = p.hand; ctx.beginPath(); ctx.arc(15, 0, 3.4, 0, 7); ctx.fill();
@@ -1246,6 +1362,11 @@ const PAL_KNIFE = {
   sleeve: "#1e2823", hand: "#0f0f0f", pants: "#4a5a74", pantsDark: "#3a4860", boot: "#2a2622",
   torsoLight: "#26332d", torsoDark: "#121a16", vest: "#121a16", vestDark: "#121a16",
   skin: "#c9a07a", skinDark: "#a98160", beard: "rgba(60,60,58,0.5)",
+};
+const PAL_RAKETA = {
+  sleeve: "#857449", hand: "#2b2a22", pants: "#867449", pantsDark: "#6e5f3b", boot: "#9a7a4c",
+  torsoLight: "#938153", torsoDark: "#6a5b38", vest: "#a08a5e", vestDark: "#7c6a45",
+  skin: "#d9a97c", skinDark: "#b98a60", beard: "rgba(80,55,35,0.45)", helmet: "#8a7a50",
 };
 const PAL_MED = {
   sleeve: "#e8ece8", hand: "#e0b48c", pants: "#2f6a4a", pantsDark: "#24533a", boot: "#1d1a14",
@@ -1283,33 +1404,25 @@ const PAL_LOPATA = {
   skin: "#0b0b0b", skinDark: "#050505", beard: "#0b0b0b",
 };
 
+const LOOK = () => ({
+  sergiy: ["player", PAL_PLAYER], medic: ["medic", PAL_MED], operator: ["operator", PAL_OP],
+  mp5: ["raketa", PAL_RAKETA], lopata: ["lopata", PAL_LOPATA], knife: ["knife", PAL_KNIFE],
+});
 function drawFighter(o) {
   const facing = Math.cos(o.angle) >= 0 ? 1 : -1;
-  if (o.char === "medic") {
-    drawHuman(o.x, o.y, { facing, walk: o.walk, moving: o.moving, angle: o.angle, gun: 0, kind: "medic", scale: 1, flash: o.hurt > 0, pal: PAL_MED });
-    return;
+  const [kind, pal] = LOOK()[o.char] || LOOK().sergiy;
+  const base = { facing, walk: o.walk, moving: o.moving, angle: o.angle, kind, pal, scale: 1, flash: o.hurt > 0 };
+  if (o.drone) {
+    drawHuman(o.x, o.y, Object.assign(base, { angle: facing >= 0 ? 0.35 : Math.PI - 0.35, gun: 7 }));
+    ctx.fillStyle = "#9cd0ff"; ctx.font = "bold 12px sans-serif"; ctx.textAlign = "center"; ctx.fillText("PILOTING", o.x, o.y - 44);
+  } else if (!o.fists) drawHuman(o.x, o.y, Object.assign(base, { gun: GUN_DRAW[o.weaponIdx] }));
+  else if (MELEE[o.char]) {   // pala / cuchillo: en reposo apunta algo hacia arriba y al golpear barre un arco
+    const prog = o.swingT > 0 ? 1 - o.swingT / SWING_TIME : -1, off = prog >= 0 ? -1.0 + 2.0 * prog : -0.9;
+    drawHuman(o.x, o.y, Object.assign(base, { angle: o.angle + off * facing, gun: o.char === "knife" ? 6 : 4 }));
+  } else {   // punos
+    const hit = o.swingT > 0 ? Math.sin((1 - o.swingT / SWING_TIME) * Math.PI) * 13 : 0;
+    drawHuman(o.x, o.y, Object.assign(base, { gun: -1, punch: hit }));
   }
-  if (o.char === "operator") {
-    const fly = !!o.drone;
-    drawHuman(o.x, o.y, { facing, walk: o.walk, moving: o.moving, angle: fly ? (facing >= 0 ? 0.35 : Math.PI - 0.35) : o.angle, gun: fly ? 7 : 0, kind: "operator", scale: 1, flash: o.hurt > 0, pal: PAL_OP });
-    if (fly) { ctx.fillStyle = "#9cd0ff"; ctx.font = "bold 12px sans-serif"; ctx.textAlign = "center"; ctx.fillText("PILOTING", o.x, o.y - 44); }
-    return;
-  }
-  if (MELEE[o.char]) {
-    const kn = o.char === "knife";
-    // Pala/cuchillo: en reposo apunta algo hacia arriba y al golpear barre un arco
-    const prog = o.swingT > 0 ? 1 - o.swingT / SWING_TIME : -1;
-    const off = prog >= 0 ? -1.0 + 2.0 * prog : -0.9;
-    drawHuman(o.x, o.y, {
-      facing, walk: o.walk, moving: o.moving,
-      angle: o.angle + off * facing, gun: kn ? 6 : 4, kind: kn ? "knife" : "lopata", scale: 1, flash: o.hurt > 0, pal: kn ? PAL_KNIFE : PAL_LOPATA,
-    });
-    return;
-  }
-  drawHuman(o.x, o.y, {
-    facing, walk: o.walk, moving: o.moving,
-    angle: o.angle, gun: 5, kind: "player", scale: 1, flash: o.hurt > 0, pal: PAL_PLAYER,
-  });
 }
 
 function drawEnemy(e) {
@@ -1330,13 +1443,14 @@ function drawEnemy(e) {
   }
 }
 
-const CHAR_NAMES = { sergiy: "Sergiy", lopata: "Maksym", knife: "Ophthalmologist", operator: "Drone Operator", medic: "Medic" };
+const CHAR_NAMES = { sergiy: "Sergiy", lopata: "Maksym", knife: "Ophthalmologist", operator: "Drone Operator", medic: "Medic", mp5: "Pozdnikov" };
 // texto de la habilidad especial (dron / medkit) o null si el personaje no tiene
 function abilityLine(o, key, steer) {
-  if (o.char === "medic") return o.cd > 0 ? ["Medkits: " + invCount(o, "medkit") + " · +1 in " + Math.ceil(o.cd) + "s · " + key + " = drop one", "#fff"] : ["Inventory full · " + key + " = drop one", "#ffd27a"];
+  if (o.char === "medic") return ["Medkits: " + invCount(o, "medkit") + " · " + key + " = drop one", invCount(o, "medkit") ? "#fff" : "#ffd27a"];
   if (o.char === "operator") {
     if (o.drone) return ["DRONE LIVE " + Math.ceil(o.drone.t) + "s · " + steer + " steer · " + key + " = detonate", "#9cd0ff"];
-    return o.cd > 0 ? ["Drone ready in " + Math.ceil(o.cd) + "s", "#fff"] : ["DRONE READY · press " + key, "#9cff9c"];
+    if (o.drones <= 0) return ["No drones left", "#ffd27a"];
+    return o.cd > 0 ? ["Drones " + o.drones + " · ready in " + Math.ceil(o.cd) + "s", "#fff"] : ["DRONE READY (" + o.drones + " left) · press " + key, "#9cff9c"];
   }
   return null;
 }
@@ -1345,8 +1459,8 @@ function drawHUD() {
   if (online) Net.drawHUD();
   if (biomeBanner > 0) {   // nombre del bioma al empezar
     ctx.globalAlpha = Math.min(1, biomeBanner); ctx.textAlign = "center"; ctx.textBaseline = "middle";
-    ctx.font = "bold 40px Impact, sans-serif"; ctx.fillStyle = "#000"; ctx.fillText(biome.name, W / 2 + 2, 92);
-    ctx.fillStyle = "#ffe27a"; ctx.fillText(biome.name, W / 2, 90); ctx.globalAlpha = 1;
+    ctx.font = "bold 40px Impact, sans-serif"; ctx.fillStyle = "#000"; ctx.fillText(biome.name + (daytime ? " · DAY" : " · NIGHT"), W / 2 + 2, 92);
+    ctx.fillStyle = "#ffe27a"; ctx.fillText(biome.name + (daytime ? " · DAY" : " · NIGHT"), W / 2, 90); ctx.globalAlpha = 1;
   }
   if (mission === "m1") {   // objetivos de la mision
     const okK = kills >= M1_KILLS, okT = playTime >= M1_TIME;
@@ -1362,6 +1476,26 @@ function drawHUD() {
   ctx.fillText(isVersus() ? "Kills " + (player.kills || 0) + "   Deaths " + (player.deaths || 0) : "Kills " + kills + "   Score " + score, 10, 10);
   if (player.hidden) { ctx.fillStyle = "#9cff9c"; ctx.fillText("HIDDEN", 10, 32); }
   drawHotbarHUD(player, "left", "#d33", (p2 ? "P1 " : "") + "Health", b1, true);
+}
+
+// dibujo del arma que llevas en la mano (con borde claro para que se vea en cualquier color de inventario)
+const ICON_SPAN = { 0: [0, 16], 2: [-8, 34], 4: [-8, 60], 5: [-14, 44], 6: [-4, 44], 8: [-16, 40] };   // donde empieza y acaba cada dibujo
+function drawWeaponIcon(f, cx, cy) {
+  const kind = !f.fists ? GUN_DRAW[f.weaponIdx] : f.char === "lopata" ? 4 : f.char === "knife" ? 6 : -1;
+  ctx.save();
+  ctx.shadowColor = "#fff"; ctx.shadowBlur = 4;
+  if (kind < 0) {   // punos
+    for (const dx of [-13, 13]) {
+      ctx.fillStyle = "#d9a97c"; rr(cx + dx - 10, cy - 9, 20, 17, 6); ctx.fill();
+      ctx.shadowBlur = 0; ctx.fillStyle = "#b98a60"; for (let k = 0; k < 3; k++) ctx.fillRect(cx + dx - 5 + k * 5, cy - 9, 1.2, 8);
+      ctx.shadowBlur = 4;
+    }
+  } else {
+    const [a, b] = ICON_SPAN[kind], sc = Math.min(1.9, 72 / (b - a));
+    ctx.translate(cx - (a + b) / 2 * sc, cy - (kind === 6 || kind === 4 ? 0 : 4));
+    ctx.scale(sc, sc); drawGun(kind);
+  }
+  ctx.restore();
 }
 
 // ---- Hotbar (abajo): [arma] [4 huecos] [municion], con la vida encima ----
@@ -1384,9 +1518,11 @@ function drawHotbarHUD(f, side, barCol, label, bnd, numbers) {
   ctx.fillStyle = th.frame; rr(x0, y0 - 4, 92, S + 8, 8); ctx.fill();
   ctx.fillStyle = th.panel; rr(x0 + 3, y0 - 1, 86, S + 2, 6); ctx.fill();
   ctx.fillStyle = "#fff"; ctx.font = "bold 14px sans-serif"; ctx.textAlign = "center";
-  const melee = MELEE[f.char];
-  ctx.fillText(melee ? (f.char === "knife" ? "Knife" : "Shovel") : WEAPONS[f.weaponIdx].name, x0 + 46, y0 + S / 2 - 7);
-  ctx.font = "10px sans-serif"; ctx.fillStyle = "#ffffffcc"; ctx.fillText(melee ? (f.char === "knife" ? "fast slash" : "blocks bullets") : "weapon", x0 + 46, y0 + S / 2 + 9);
+  const melee = meleeOf(f);
+  drawWeaponIcon(f, x0 + 46, y0 + S / 2);
+  if (f.hasGun && (f.char === "mp5" || MELEE[f.char])) {   // tecla para alternar arma / cuerpo a cuerpo
+    ctx.fillStyle = "#ffffffcc"; ctx.font = "bold 10px sans-serif"; ctx.textAlign = "right"; ctx.fillText(keyLabel(bnd.swap), x0 + 86, y0 + S - 3);
+  }
   // hotbar (4 huecos)
   const tx = x0 + 92 + 6;
   ctx.fillStyle = th.frame; rr(tx, y0 - 4, trayW, S + 8, 8); ctx.fill();
@@ -1398,7 +1534,11 @@ function drawHotbarHUD(f, side, barCol, label, bnd, numbers) {
     if (it) drawItemIcon(it, sx + S / 2, y0 + S / 2, S - 10);
     if (it === "drone") {
       if (f.drone) { ctx.fillStyle = "#4aa0d899"; rr(sx, y0, S, S, 5); ctx.fill(); ctx.fillStyle = "#fff"; ctx.font = "bold 11px sans-serif"; ctx.textAlign = "center"; ctx.fillText("LIVE", sx + S / 2, y0 + S - 8); }
-      else if (f.cd > 0) { ctx.fillStyle = "#000a"; rr(sx, y0, S, S, 5); ctx.fill(); ctx.fillStyle = "#fff"; ctx.font = "bold 16px sans-serif"; ctx.textAlign = "center"; ctx.fillText(Math.ceil(f.cd), sx + S / 2, y0 + S / 2); }
+      else if (f.cd > 0 && f.drones > 0) { ctx.fillStyle = "#000a"; rr(sx, y0, S, S, 5); ctx.fill(); ctx.fillStyle = "#fff"; ctx.font = "bold 16px sans-serif"; ctx.textAlign = "center"; ctx.fillText(Math.ceil(f.cd), sx + S / 2, y0 + S / 2); }
+    }
+    if (it === "drone") {   // drones que quedan
+      if (f.drones <= 0 && !f.drone) { ctx.fillStyle = "#000b"; rr(sx, y0, S, S, 5); ctx.fill(); }
+      ctx.fillStyle = "#ffe27a"; ctx.font = "bold 11px sans-serif"; ctx.textAlign = "right"; ctx.fillText("x" + f.drones, sx + S - 3, y0 + 8);
     }
     if (numbers) { ctx.fillStyle = "#ffffffcc"; ctx.font = "bold 10px sans-serif"; ctx.textAlign = "left"; ctx.fillText(String(i + 1), sx + 4, y0 + 8); }
   }
@@ -1410,8 +1550,8 @@ function drawHotbarHUD(f, side, barCol, label, bnd, numbers) {
   if (melee) { ctx.font = "bold 14px sans-serif"; ctx.fillText("MELEE", ax + 48, y0 + S / 2); }
   else if (f.reloadT > 0) { ctx.font = "bold 13px sans-serif"; ctx.fillStyle = "#ffe27a"; ctx.fillText("RELOADING", ax + 48, y0 + S / 2); }
   else {
-    ctx.font = "bold 20px sans-serif"; ctx.fillText(f.ammo + " / " + MAG, ax + 48, y0 + S / 2 - 6);
-    ctx.font = "10px sans-serif"; ctx.fillStyle = "#ffffffcc"; ctx.fillText(keyLabel(bnd.reload) + " = reload", ax + 48, y0 + S / 2 + 11);
+    ctx.font = "bold 20px sans-serif"; ctx.fillText(f.ammo + " / " + magSize(f), ax + 48, y0 + S / 2 - 6);
+    ctx.font = "10px sans-serif"; ctx.fillStyle = "#ffffffcc"; ctx.fillText("mags " + f.mags + " · " + keyLabel(bnd.reload), ax + 48, y0 + S / 2 + 11);
   }
   ctx.textAlign = "left";
 }
@@ -1436,7 +1576,18 @@ function drawHealFx(o) {
   ctx.restore();
 }
 function drawItemIcon(id, cx, cy, s) {
-  if (id === "medkit") {
+  if (id === "snickers") {
+    ctx.save(); ctx.translate(cx, cy); ctx.rotate(-0.35);
+    ctx.fillStyle = "#4a2a14"; rr(-s / 2, -s / 5, s, s * 0.4, 3); ctx.fill();
+    ctx.fillStyle = "#e8e2d6"; ctx.fillRect(-s * 0.36, -s * 0.13, s * 0.72, s * 0.26);
+    ctx.fillStyle = "#1f3f9a"; ctx.font = "bold " + Math.max(5, Math.round(s * 0.17)) + "px sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText("SNICKERS", 0, 0, s * 0.68);
+    ctx.restore();
+  } else if (id === "apple") {
+    ctx.fillStyle = "#c8261c"; ctx.beginPath(); ctx.arc(cx - s * 0.13, cy + s * 0.05, s * 0.27, 0, 7); ctx.arc(cx + s * 0.13, cy + s * 0.05, s * 0.27, 0, 7); ctx.fill();
+    ctx.fillStyle = "#ff9a8a"; ctx.beginPath(); ctx.arc(cx - s * 0.2, cy - s * 0.05, s * 0.07, 0, 7); ctx.fill();
+    ctx.fillStyle = "#5a3a1f"; ctx.fillRect(cx - 1, cy - s * 0.38, 2, s * 0.2);
+    ctx.fillStyle = "#4a9a2a"; ctx.beginPath(); ctx.ellipse(cx + s * 0.13, cy - s * 0.3, s * 0.13, s * 0.07, -0.5, 0, 7); ctx.fill();
+  } else if (id === "medkit") {
     if (medkitImg.complete && medkitImg.naturalWidth) {
       const k = s / Math.max(medkitImg.naturalWidth, medkitImg.naturalHeight), w = medkitImg.naturalWidth * k, h = medkitImg.naturalHeight * k;
       ctx.drawImage(medkitImg, cx - w / 2, cy - h / 2, w, h);
@@ -1474,6 +1625,17 @@ function invClick(ev) {
   if (ev.button === 2) { if (f.inv[r.i]) invDo(f, "drop", r.i); invSel = -1; return; }
   if (invSel < 0) { if (f.inv[r.i] && f.inv[r.i] !== "drone") invSel = r.i; }
   else { if (r.i !== invSel) invDo(f, "swap", invSel, r.i); invSel = -1; }
+}
+function drawPickup(p) {
+  ctx.fillStyle = "#0004"; ctx.beginPath(); ctx.ellipse(p.x, p.y + 8, 16, 6, 0, 0, 7); ctx.fill();
+  if (p.kind === "gun") {
+    ctx.save(); ctx.translate(p.x - 12, p.y); ctx.strokeStyle = "#ffe27a66"; ctx.lineWidth = 2; ctx.beginPath(); ctx.ellipse(12, 6, 26, 10, 0, 0, 7); ctx.stroke(); drawGun(GUN_DRAW[p.w]); ctx.restore();
+  } else if (p.kind === "ammo") {
+    ctx.fillStyle = "#4a5a2a"; rr(p.x - 13, p.y - 10, 26, 18, 3); ctx.fill();
+    ctx.fillStyle = "#d8b04a"; for (let i = -1; i <= 1; i++) ctx.fillRect(p.x + i * 7 - 2, p.y - 15, 4, 7);
+    ctx.fillStyle = "#fff"; ctx.font = "bold 9px sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(p.w === 3 ? "12GA" : "AK", p.x, p.y);
+  } else if (FOOD[p.kind]) drawItemIcon(p.kind, p.x, p.y - 2, 26);
+  else drawItemIcon("medkit", p.x, p.y - 6, 38);
 }
 function drawInventory() {
   const f = invOpen; if (!f) return;
@@ -1524,16 +1686,16 @@ function drawModeBtn(b, on) {
 }
 const CONTROLS_BTN = { label: "Controls (keybinds)", x: 330, y: 456, w: 300, h: 44 };
 const THEME_RECTS = INV_THEMES.map((t, i) => ({ i, x: 280 + i * 104, y: 412, w: 92, h: 32 }));
-const CTRL_RESET = { label: "Reset defaults", x: 190, y: 570, w: 260, h: 44 };
-const CTRL_BACK = { label: "Back", x: 510, y: 570, w: 260, h: 44 };
+const CTRL_RESET = { label: "Reset defaults", x: 190, y: 562, w: 260, h: 36 };
+const CTRL_BACK = { label: "Back", x: 510, y: 562, w: 260, h: 36 };
 const BIND_ROWS = {
-  p1: [["up", "Move up"], ["down", "Move down"], ["left", "Move left"], ["right", "Move right"], ["reload", "Reload"], ["ability", "Ability (drone/medkit)"], ["medkit", "Use medkit"], ["inv", "Open inventory"], ["pickup", "Pick up item"]],
-  p2: [["up", "Move up"], ["down", "Move down"], ["left", "Move left"], ["right", "Move right"], ["aimUp", "Aim up"], ["aimDown", "Aim down"], ["aimLeft", "Aim left"], ["aimRight", "Aim right"], ["attack", "Attack"], ["reload", "Reload"], ["ability", "Ability (drone/medkit)"], ["medkit", "Use medkit"], ["inv", "Open inventory"], ["pickup", "Pick up item"]],
+  p1: [["up", "Move up"], ["down", "Move down"], ["left", "Move left"], ["right", "Move right"], ["reload", "Reload"], ["ability", "Ability (drone/medkit)"], ["medkit", "Use medkit"], ["inv", "Open inventory"], ["pickup", "Pick up item"], ["swap", "MP5 / fists"]],
+  p2: [["up", "Move up"], ["down", "Move down"], ["left", "Move left"], ["right", "Move right"], ["aimUp", "Aim up"], ["aimDown", "Aim down"], ["aimLeft", "Aim left"], ["aimRight", "Aim right"], ["attack", "Attack"], ["reload", "Reload"], ["ability", "Ability (drone/medkit)"], ["medkit", "Use medkit"], ["inv", "Open inventory"], ["pickup", "Pick up item"], ["swap", "MP5 / fists"]],
 };
 let rebinding = null;   // { pl, act } mientras se espera una tecla
 function bindRects() {
   const out = [];
-  for (const [pl, cx] of [["p1", 40], ["p2", 500]]) BIND_ROWS[pl].forEach(([act, label], i) => out.push({ pl, act, label, lx: cx, x: cx + 235, y: 134 + i * 28, w: 150, h: 24 }));
+  for (const [pl, cx] of [["p1", 40], ["p2", 500]]) BIND_ROWS[pl].forEach(([act, label], i) => out.push({ pl, act, label, lx: cx, x: cx + 235, y: 130 + i * 26, w: 150, h: 23 }));
   return out;
 }
 function assignKey(pl, act, k) {
@@ -1554,7 +1716,7 @@ function drawControls() {
     ctx.fillText(wait ? "press a key..." : keyLabel(binds[r.pl][r.act]), r.x + r.w / 2, r.y + r.h / 2);
   }
   ctx.textAlign = "left"; ctx.fillStyle = "#bbb"; ctx.font = "14px sans-serif";
-  ctx.fillText("Attack / aim: mouse (click)", 40, 134 + 9 * 28 + 14);
+  ctx.fillText("Attack / aim: mouse (click)", 40, 130 + 10 * 26 + 14);
   ctx.textAlign = "center"; ctx.fillStyle = "#ccc";
   ctx.fillText("Click a box, then press the new key · Esc = cancel · a key already in use swaps with its owner · 1-4 = hotbar slots (P1)", W / 2, 548);
   drawButton(CTRL_RESET, 18); drawButton(CTRL_BACK, 18);
@@ -1626,8 +1788,9 @@ function switchCharacter(id, f = player) {
   f.maxHp = CHAR_STATS[id].hp;
   f.hp = Math.max(1, Math.round(f.maxHp * ratio));
   f.speed = CHAR_STATS[id].speed;
-  f.swingT = 0; f.shotTimer = 0.3; f.drone = null; f.weaponIdx = hasSidearm(id) ? 1 : 0;
-  f.ammo = MAG; f.reloadT = 0; f.heat = 0; invFixChar(f);
+  f.swingT = 0; f.shotTimer = 0.3; f.drone = null; f.weaponIdx = weaponFor(id);
+  resetGun(f); f.reloadT = 0; f.heat = 0; invFixChar(f);
+  if (id === "medic" && !f.gotKits) { f.gotKits = true; for (let i = 0; i < MEDIC_KITS; i++) invAdd(f, "medkit"); }
   float(f.x, f.y - 45, CHAR_NAMES[id], "#ffe27a");
 }
 
@@ -1636,20 +1799,22 @@ const CARD_DEFS = [
   { id: "sergiy", name: "Sergiy", info: "AK-47: automatic rifle" },
   { id: "lopata", name: "Maksym", info: "Shovel: melee + block" },
   { id: "knife", name: "Ophthalmologist", info: "Knife: fast melee, 200 HP" },
-  { id: "operator", name: "Drone Operator", info: "Pistol + kamikaze drone" },
-  { id: "medic", name: "Medic", info: "Pistol + medkit every 15s" },
+  { id: "operator", name: "Drone Operator", info: "Pistol + 3 drones" },
+  { id: "medic", name: "Medic", info: "Pistol + 3 medkits" },
+  { id: "mp5", name: "Pozdnikov", info: "MP5-SD + fists" },
 ];
-const CARDS = CARD_DEFS.map(d => Object.assign({ x: 0, y: 0, w: 170, h: 240 }, d));
-const CARDS2 = CARD_DEFS.map(d => Object.assign({ x: 0, y: 0, w: 170, h: 130 }, d));
+const CARDS = CARD_DEFS.map(d => Object.assign({ x: 0, y: 0, w: 150, h: 240 }, d));
+const CARDS2 = CARD_DEFS.map(d => Object.assign({ x: 0, y: 0, w: 150, h: 130 }, d));
 const READY_BTN = { label: "READY", x: 330, y: 545, w: 300, h: 50 };
 function layoutCards(double) {
-  CARDS.forEach((c, i) => { c.x = 25 + i * 185; c.y = double ? 288 : 290; c.h = double ? 112 : 240; });
-  CARDS2.forEach((c, i) => { c.x = 25 + i * 185; c.y = 424; c.h = 112; });
+  CARDS.forEach((c, i) => { c.x = 8 + i * 159; c.y = double ? 288 : 290; c.h = double ? 112 : 240; });
+  CARDS2.forEach((c, i) => { c.x = 8 + i * 159; c.y = 424; c.h = 112; });
   READY_BTN.y = double ? 550 : 545; READY_BTN.h = 50;
 }
 function drawCardChar(id, cx, cy, sc) {
   const o = { facing: 1, walk: 0, moving: false, scale: sc, flash: false };
   if (id === "sergiy") drawHuman(cx, cy, Object.assign(o, { angle: 0, gun: 5, kind: "player", pal: PAL_PLAYER }));
+  else if (id === "mp5") drawHuman(cx, cy, Object.assign(o, { angle: 0.15, gun: 8, kind: "raketa", pal: PAL_RAKETA }));
   else if (id === "medic") drawHuman(cx, cy, Object.assign(o, { angle: 0.2, gun: 0, kind: "medic", pal: PAL_MED }));
   else if (id === "operator") drawHuman(cx, cy, Object.assign(o, { angle: 0.35, gun: 7, kind: "operator", pal: PAL_OP }));
   else if (id === "knife") drawHuman(cx, cy, Object.assign(o, { angle: -0.5, gun: 6, kind: "knife", pal: PAL_KNIFE }));
@@ -1667,7 +1832,7 @@ function drawCardSet(set, sel) {
     ctx.textAlign = "center"; ctx.textBaseline = "middle";
     ctx.fillStyle = "#fff"; ctx.font = "bold " + (big ? (c.name.length > 10 ? 17 : 26) : (c.name.length > 10 ? 14 : 18)) + "px sans-serif";
     ctx.fillText(c.name, cx, c.y + c.h - (big ? 52 : 26));
-    ctx.fillStyle = "#bbb"; ctx.font = (big ? 13 : 11) + "px sans-serif"; ctx.fillText(c.info, cx, c.y + c.h - (big ? 24 : 10));
+    ctx.fillStyle = "#bbb"; ctx.font = (big ? 12 : 10) + "px sans-serif"; ctx.fillText(c.info, cx, c.y + c.h - (big ? 24 : 10));
   }
 }
 // pause = true: solo cambio de personaje del J1 en plena partida
@@ -1740,15 +1905,16 @@ function draw() {
   drawGround();
   for (const p of pickups) {
     if (p.t < 3 && Math.floor(p.t * 6) % 2) continue;   // parpadea justo antes de desaparecer
-    const w = 38, h = medkitImg.naturalWidth ? w * medkitImg.naturalHeight / medkitImg.naturalWidth : 30;
-    ctx.fillStyle = "#0004"; ctx.beginPath(); ctx.ellipse(p.x, p.y + 8, 16, 6, 0, 0, 7); ctx.fill();
-    if (medkitImg.complete && medkitImg.naturalWidth) ctx.drawImage(medkitImg, p.x - w / 2, p.y + 10 - h, w, h);
-    for (const f of [player, p2]) if (f && !f.dead && !(p.noPick === f && p.noT > 0) && Math.hypot(f.x - p.x, f.y - p.y) < f.r + 26) {   // aviso: pulsa la tecla
-      const lab = keyLabel(f === player ? b1.pickup : b2.pickup), bw = 24 + lab.length * 7, by = p.y - h - 14 - (f === p2 ? 22 : 0);
-      ctx.fillStyle = "#000c"; rr(p.x - bw / 2, by - 11, bw, 22, 6); ctx.fill();
-      ctx.strokeStyle = "#ffe27a"; ctx.lineWidth = 2; rr(p.x - bw / 2, by - 11, bw, 22, 6); ctx.stroke();
-      ctx.fillStyle = "#fff"; ctx.font = "bold 13px sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(lab, p.x, by);
-    }
+    drawPickup(p);
+  }
+  for (const f of [player, p2]) {   // aviso: pulsa la tecla para coger lo mas cercano
+    const p = f && !f.dead && nearestPickup(f);
+    if (!p) continue;
+    const lab = keyLabel(f === player ? b1.pickup : b2.pickup) + "  " + pickupName(p), by = p.y - 34 - (f === p2 ? 22 : 0);
+    ctx.font = "bold 13px sans-serif"; const bw = ctx.measureText(lab).width + 16;
+    ctx.fillStyle = "#000c"; rr(p.x - bw / 2, by - 11, bw, 22, 6); ctx.fill();
+    ctx.strokeStyle = "#ffe27a"; ctx.lineWidth = 2; rr(p.x - bw / 2, by - 11, bw, 22, 6); ctx.stroke();
+    ctx.fillStyle = "#fff"; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(lab, p.x, by);
   }
   // Ordenar por profundidad (y) para que se tapen bien
   const actors = enemies.filter(e => e.vis !== false).map(e => ({ y: e.y, draw: () => drawEnemy(e) }));
@@ -1768,9 +1934,9 @@ function draw() {
   for (const a of actors) a.draw();
   for (const o of fighters) if (o.healT > 0 && !o.dead) drawHealFx(o);
   for (const o of fighters) if (o.drone && (o === player || fighterShown(o) || !isVersus())) drawDrone(o.drone);
-  for (const o of fighters) if (!o.dead && o.swingT > 0 && MELEE[o.char]) {
+  for (const o of fighters) if (!o.dead && o.swingT > 0 && meleeOf(o)) {
     ctx.strokeStyle = "rgba(255,255,255," + (0.6 * o.swingT / SWING_TIME) + ")"; ctx.lineWidth = 6;
-    ctx.beginPath(); ctx.arc(o.x, o.y - 9, MELEE[o.char].range - 12, o.angle - MELEE[o.char].arc, o.angle + MELEE[o.char].arc); ctx.stroke();
+    ctx.beginPath(); ctx.arc(o.x, o.y - 9, meleeOf(o).range - 12, o.angle - meleeOf(o).arc, o.angle + meleeOf(o).arc); ctx.stroke();
   }
   for (const b of bullets) {
     if (isVersus() && !anyViewerSees(b.x, b.y + 9)) continue;
@@ -1803,11 +1969,12 @@ const FOG_DIV = 3;   // la niebla se dibuja a 1/3 de resolucion: los bordes de l
 const fogCv = document.createElement("canvas"); fogCv.width = Math.ceil(W / FOG_DIV); fogCv.height = Math.ceil(H / FOG_DIV);   // media resolucion: es mas rapido y se ve suave sin desenfoque
 const fogX = fogCv.getContext("2d");
 function drawFog() {
+  const V_RANGE = viewRange(), V_NEAR = V_RANGE;
   const cx = Math.round(cam.x), cy = Math.round(cam.y);
   fogX.setTransform(1 / FOG_DIV, 0, 0, 1 / FOG_DIV, 0, 0);
   fogX.globalCompositeOperation = "source-over";
   fogX.clearRect(0, 0, W, H);
-  fogX.fillStyle = "rgba(4,7,14,0.88)"; fogX.fillRect(0, 0, W, H);
+  fogX.fillStyle = daytime ? "rgba(92,96,102,0.55)" : "rgba(4,7,14,0.88)"; fogX.fillRect(0, 0, W, H);
   fogX.globalCompositeOperation = "destination-out";
   for (const v of visionViewers()) {
     const ox = v.x - cx, oy = v.y - 9 - cy;
@@ -2030,6 +2197,8 @@ window.addEventListener("keydown", ev => {
     if (k === b1.inv) toggleInv(player);
     else if (p2 && k === b2.inv) toggleInv(p2);
     else if (!invOpen || online) {
+      if (k === b1.swap) invDo(player, "fists");
+      if (p2 && k === b2.swap) invDo(p2, "fists");
       if (k === b1.pickup) invDo(player, "pick");
       if (p2 && k === b2.pickup) invDo(p2, "pick");
       if (k === b1.medkit) invDo(player, "use", -1);
