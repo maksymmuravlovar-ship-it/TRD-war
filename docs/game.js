@@ -42,6 +42,10 @@ const weaponFor = id => id === "uncle" ? 3 : id === "mp5" ? 2 : hasSidearm(id) ?
 const FISTS = { range: 46, dmg: 0.75, cd: 0.22, arc: 1.0, block: false, kb: 22 };
 // fists = usando cuerpo a cuerpo (pala, cuchillo o punos) en vez del arma de fuego
 const meleeOf = o => o.fists ? MELEE[o.char] || FISTS : undefined;
+// culatazo: con la escopeta sin balas (quien no tiene pala, cuchillo ni punos) se puede golpear de cerca
+const BUTT = { range: 52, dmg: 2, cd: 0.5, arc: 1.0, block: false, kb: 30 };
+const outOfShells = o => !o.fists && o.hasGun && o.weaponIdx === 3 && o.ammo <= 0 && o.mags <= 0;
+const meleeNow = o => meleeOf(o) || (outOfShells(o) ? BUTT : undefined);
 const startsMelee = char => !!MELEE[char];
 const meleeName = char => char === "lopata" ? "Shovel" : char === "knife" ? "Knife" : "Fists";
 function toggleFists(f) {
@@ -777,7 +781,7 @@ function shoot(o) {
 // Golpe de pala: daña y empuja a los enemigos en un arco y desvía las balas enemigas
 function swingShovel(o) {
   o.swingT = SWING_TIME;
-  const M = meleeOf(o), px = o.x, py = o.y - 9, RANGE = M.range;
+  const M = meleeNow(o), px = o.x, py = o.y - 9, RANGE = M.range;
   let hitAny = false;
   for (const e of enemies) {
     const d = Math.hypot(e.x - px, e.y - py);
@@ -861,6 +865,7 @@ function fighterAttack(o, fire, reload, dt) {
     if (o.reloadT <= 0) { o.reloadT = 0; o.ammo = magSize(o); o.mags--; }
   } else if (o.ammo <= 0 && o.mags <= 0) {   // sin municion: quien tiene cuerpo a cuerpo lo saca, los demas no pueden disparar
     if (o.char === "mp5" || MELEE[o.char]) { o.fists = true; float(o.x, o.y - 45, "Out of ammo - " + meleeName(o.char).toLowerCase() + "!", "#ffd27a"); }
+    else if (fire && o.shotTimer <= 0 && o.weaponIdx === 3) { swingShovel(o); o.shotTimer = BUTT.cd; }
     else if (fire && o.shotTimer <= 0) { o.shotTimer = 1; float(o.x, o.y - 45, "No ammo", "#ffd27a"); }
   }
   else if (((reload && o.ammo < magSize(o)) || o.ammo <= 0) && o.mags > 0) { o.reloadT = RELOAD_TIME; Sfx.reload(); }
@@ -1397,7 +1402,7 @@ function drawHuman(x, y, o) {
   ctx.rotate(o.angle);
   if (Math.cos(o.angle) < 0) ctx.scale(1, -1);
   if (o.punch) ctx.translate(o.punch, 0);
-  ctx.save(); ctx.translate(8, 0); drawGun(o.gun); ctx.restore();
+  ctx.save(); ctx.translate(8, 0); if (o.butt) { ctx.translate(26, 0); ctx.scale(-1, 1); } drawGun(o.gun); ctx.restore();
   ctx.fillStyle = p.sleeve; rr(-2, -3.5, 16, 7, 3); ctx.fill();
   ctx.fillStyle = p.hand; ctx.beginPath(); ctx.arc(15, 0, 3.4, 0, 7); ctx.fill();
   ctx.restore();
@@ -1486,6 +1491,9 @@ function drawFighter(o) {
   if (o.drone) {
     drawHuman(o.x, o.y, Object.assign(base, { angle: facing >= 0 ? 0.35 : Math.PI - 0.35, gun: 7 }));
     ctx.fillStyle = "#9cd0ff"; ctx.font = "bold 12px sans-serif"; ctx.textAlign = "center"; ctx.fillText("PILOTING", o.x, o.y - 44);
+  } else if (outOfShells(o) && o.swingT > 0) {
+    const hit = Math.sin((1 - o.swingT / SWING_TIME) * Math.PI) * 14;
+    drawHuman(o.x, o.y, Object.assign(base, { gun: GUN_DRAW[o.weaponIdx], punch: hit, butt: true }));
   } else if (!o.fists) drawHuman(o.x, o.y, Object.assign(base, { gun: GUN_DRAW[o.weaponIdx] }));
   else if (MELEE[o.char]) {   // pala / cuchillo: en reposo apunta algo hacia arriba y al golpear barre un arco
     const prog = o.swingT > 0 ? 1 - o.swingT / SWING_TIME : -1, off = prog >= 0 ? -1.0 + 2.0 * prog : -0.9;
@@ -1627,7 +1635,7 @@ function drawHotbarHUD(f, side, barCol, label, bnd, numbers) {
   else if (f.reloadT > 0) { ctx.font = "bold 13px sans-serif"; ctx.fillStyle = "#ffe27a"; ctx.fillText("RELOADING", ax + 48, y0 + S / 2); }
   else {
     ctx.font = "bold 20px sans-serif"; ctx.fillText(f.ammo + " / " + magSize(f), ax + 48, y0 + S / 2 - 6);
-    ctx.font = "10px sans-serif"; ctx.fillStyle = "#ffffffcc"; ctx.fillText("mags " + f.mags + " · " + keyLabel(bnd.reload), ax + 48, y0 + S / 2 + 11);
+    ctx.font = "10px sans-serif"; ctx.fillStyle = "#ffffffcc"; ctx.fillText(outOfShells(f) ? "attack = hit" : "mags " + f.mags + " · " + keyLabel(bnd.reload), ax + 48, y0 + S / 2 + 11);
   }
   ctx.textAlign = "left";
 }
@@ -2012,9 +2020,9 @@ function draw() {
   for (const a of actors) a.draw();
   for (const o of fighters) if (o.healT > 0 && !o.dead) drawHealFx(o);
   for (const o of fighters) if (o.drone && (o === player || fighterShown(o) || !isVersus())) drawDrone(o.drone);
-  for (const o of fighters) if (!o.dead && o.swingT > 0 && meleeOf(o)) {
+  for (const o of fighters) if (!o.dead && o.swingT > 0 && meleeNow(o)) {
     ctx.strokeStyle = "rgba(255,255,255," + (0.6 * o.swingT / SWING_TIME) + ")"; ctx.lineWidth = 6;
-    ctx.beginPath(); ctx.arc(o.x, o.y - 9, meleeOf(o).range - 12, o.angle - meleeOf(o).arc, o.angle + meleeOf(o).arc); ctx.stroke();
+    ctx.beginPath(); ctx.arc(o.x, o.y - 9, meleeNow(o).range - 12, o.angle - meleeNow(o).arc, o.angle + meleeNow(o).arc); ctx.stroke();
   }
   for (const b of bullets) {
     if (isVersus() && !anyViewerSees(b.x, b.y + 9)) continue;
