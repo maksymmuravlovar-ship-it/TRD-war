@@ -1615,7 +1615,7 @@ function drawWeaponIcon(f, cx, cy) {
 function drawHotbarHUD(f, side, barCol, label, bnd, numbers) {
   const th = themeOf(), S = 40, G = 4, trayW = 4 * S + 3 * G + 8;
   const total = 92 + 6 + trayW + 6 + 96;
-  const x0 = side === "left" ? 10 : W - 10 - total, y0 = H - 10 - S;
+  const x0 = (typeof TouchUI !== "undefined" && TouchUI.on) ? (W - total) / 2 : side === "left" ? 10 : W - 10 - total, y0 = H - 10 - S;
   ctx.textBaseline = "middle";
   // vida
   ctx.fillStyle = "#000b"; ctx.fillRect(x0, y0 - 32, total, 22);
@@ -1775,6 +1775,7 @@ function drawInventory() {
   ctx.fillStyle = "#ffffffcc"; ctx.font = "bold 12px sans-serif"; ctx.fillText("HOTBAR  (keys 1-4)", L.px + L.PW / 2, L.py + 279);
   ctx.font = "12px sans-serif"; ctx.fillStyle = "#fff";
   if (hover) ctx.fillText(ITEM_NAMES[hover], L.px + L.PW / 2, L.py + 358);
+  else if (typeof TouchUI !== "undefined" && TouchUI.on) { ctx.fillText("Tap a slot, then another to move it", L.px + L.PW / 2, L.py + 352); ctx.fillText("Tap outside = drop selected / close", L.px + L.PW / 2, L.py + 370); }
   else { ctx.fillText("Click a slot, then another to move it", L.px + L.PW / 2, L.py + 352); ctx.fillText("Right-click = drop · Esc / Tab = close", L.px + L.PW / 2, L.py + 370); }
 }
 function drawCenterText(lines, y0 = 190, step = 46) {
@@ -2084,7 +2085,7 @@ function draw() {
   if (state === "play" || state === "pause" || state === "over" || (online && state !== "menu" && state !== "online" && state !== "lobby")) drawFog();
   drawHUD();
   ctx.restore();
-  if (state === "play") drawCrosshair();
+  if (state === "play" && !(typeof TouchUI !== "undefined" && TouchUI.on)) drawCrosshair();
 }
 // ¿se dibuja este combatiente? (en versus, los rivales solo si estan dentro de mi circulo de vision y no escondidos)
 function fighterShown(o) {
@@ -2175,10 +2176,12 @@ function loop(now) {
   if (state !== "play" && document.pointerLockElement) document.exitPointerLock();
   // online: la partida sigue corriendo aunque abras pausa / ajustes (no se puede pausar a los demas)
   const live = state === "play" || (online && ["pause", "pausechar", "settings", "controls"].includes(state));
+  if (typeof TouchUI !== "undefined") TouchUI.frame(dt);
   if (live) {
     if (online && online.role === "client") Net.clientUpdate(dt);
     else { if (!invOpen || online) update(dt); if (online) Net.hostTick(dt); }   // con el inventario abierto la partida se congela (menos online)
     draw();
+    if (typeof TouchUI !== "undefined") TouchUI.draw();
     if (invOpen) drawInventory();
   }
   if (state !== "play") {
@@ -2229,6 +2232,7 @@ function loop(now) {
 // ---------- Entrada ----------
 // En partida el raton se "captura" (pointer lock) para poder aplicar la sensibilidad
 function lockMouse() {
+  if (typeof TouchUI !== "undefined" && TouchUI.on) return;   // en el movil no hay raton que capturar
   if (document.pointerLockElement === canvas) return;
   try { const p = canvas.requestPointerLock(); if (p && p.catch) p.catch(() => {}); } catch (e) {}
 }
