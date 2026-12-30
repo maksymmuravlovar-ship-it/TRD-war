@@ -65,7 +65,7 @@ const TouchUI = (() => {
     ];
     if (!p || p.dead) return list;
     list.push({ id: "use", x: W - 285, y: 440, r: 34, label: "HEAL" });
-    if (p.hasGun && !p.fists) list.push({ id: "reload", x: W - 270, y: 545, r: 32, label: "RELOAD" });
+    if (p.hasGun && !p.fists) list.push({ id: "reload", x: W - 250, y: 510, r: 32, label: "RELOAD" });
     if (p.char === "operator" || p.char === "medic") list.push({ id: "ability", x: W - 225, y: 330, r: 38, label: p.char === "medic" ? "DROP" : "DRONE" });
     if (p.hasGun && (p.char === "mp5" || MELEE[p.char])) list.push({ id: "swap", x: W - 100, y: 285, r: 30, label: "SWAP" });
     list.push({ id: "pick", x: W - 55, y: 355, r: 36, label: "TAKE", ready: !!nearestPickup(p) });   // siempre visible; verde si hay algo que coger
@@ -82,8 +82,8 @@ const TouchUI = (() => {
   }
   // los 4 huecos de abajo tambien se pueden tocar
   function hotbarSlot(x, y) {
-    const S = 40, G = 4, total = 92 + 6 + (4 * S + 3 * G + 8) + 6 + 96, tx = (W - total) / 2 + 98, y0 = H - 10 - S;
-    for (let i = 0; i < 4; i++) { const sx = tx + 4 + i * (S + G); if (x >= sx && x < sx + S && y >= y0 - 6 && y <= H) return i; }
+    const S = 40, G = 4, total = 92 + 6 + (4 * S + 3 * G + 8) + 6 + 96, tx = (W - total) / 2 + 98, y0 = H - 10 - S - PHONE_LIFT;
+    for (let i = 0; i < 4; i++) { const sx = tx + 4 + i * (S + G); if (x >= sx && x < sx + S && y >= y0 - 6 && y <= y0 + S + 6) return i; }
     return -1;
   }
 

@@ -1611,11 +1611,12 @@ function drawWeaponIcon(f, cx, cy) {
   ctx.restore();
 }
 
+const PHONE_LIFT = 34;
 // ---- Hotbar (abajo): [arma] [4 huecos] [municion], con la vida encima ----
 function drawHotbarHUD(f, side, barCol, label, bnd, numbers) {
   const th = themeOf(), S = 40, G = 4, trayW = 4 * S + 3 * G + 8;
   const total = 92 + 6 + trayW + 6 + 96;
-  const x0 = (typeof TouchUI !== "undefined" && TouchUI.on) ? (W - total) / 2 : side === "left" ? 10 : W - 10 - total, y0 = H - 10 - S;
+  const phone = typeof TouchUI !== "undefined" && TouchUI.on, x0 = phone ? (W - total) / 2 : side === "left" ? 10 : W - 10 - total, y0 = H - 10 - S - (phone ? PHONE_LIFT : 0);
   ctx.textBaseline = "middle";
   // vida
   ctx.fillStyle = "#000b"; ctx.fillRect(x0, y0 - 32, total, 22);
@@ -1852,6 +1853,15 @@ const DEVICE_BTN = { label: "", x: 280, y: 126, w: 400, h: 34 };   // jugar en P
 const canSwitchDevice = () => typeof TouchUI !== "undefined" && (settingsBack === "menu" || !p2);   // en una partida de 2 jugadores no
 const NAME_BTN = { label: "", x: 280, y: 250, w: 400, h: 34 };
 const BACK_BTN = { label: "Back", x: 330, y: 514, w: 300, h: 50 };
+const FULL_BTN = { label: "", x: 720, y: 70, w: 220, h: 40 };
+const isFullscreen = () => !!(document.fullscreenElement || document.webkitFullscreenElement);
+function toggleFullscreen() {
+  const el = document.documentElement, enter = el.requestFullscreen || el.webkitRequestFullscreen;
+  if (isFullscreen()) { (document.exitFullscreen || document.webkitExitFullscreen).call(document); return; }
+  if (!enter) { const b = document.getElementById("installBtn"); if (b && b.onclick) b.onclick(); return; }   // iPhone: solo instalando el juego
+  const p = enter.call(el);
+  if (p) p.then(() => screen.orientation && screen.orientation.lock && screen.orientation.lock("landscape")).catch(() => {});
+}
 const SLIDERS = [
   { id: "volume", label: "Sound volume", min: 0, max: 100, x: 280, y: 215, w: 400 },
   { id: "sens", label: "Mouse sensitivity", min: 1, max: 100, x: 280, y: 345, w: 400 },
@@ -1871,6 +1881,7 @@ function setSliderFromMouse(s) {
 }
 function drawSettings() {
   drawCenterText([{ text: "SETTINGS", font: "bold 54px sans-serif", color: "#3ddc55" }], 90);
+  FULL_BTN.label = isFullscreen() ? "⛶ Exit full screen" : "⛶ Full screen"; drawButton(FULL_BTN, 18);
   if (canSwitchDevice()) { DEVICE_BTN.label = "Playing on: " + (TouchUI.on ? "PHONE / TABLET" : "COMPUTER") + "  ⇄"; drawButton(DEVICE_BTN, 18); }
   if (typeof Profile !== "undefined") { NAME_BTN.label = "Name: " + (Profile.name || "Player") + "  ✎"; drawButton(NAME_BTN, 18); }
   for (const s of SLIDERS) {
@@ -2277,6 +2288,7 @@ canvas.addEventListener("mousedown", ev => {
     const s = SLIDERS.find(s => Math.abs(mouse.x - (s.x + s.w / 2)) <= s.w / 2 + 16 && Math.abs(mouse.y - s.y) <= 24);
     if (s) { dragSlider = s; setSliderFromMouse(s); }
     else if (THEME_RECTS.find(inRect)) { settings.invTheme = THEME_RECTS.find(inRect).i; saveSettings(); }
+    else if (inRect(FULL_BTN)) toggleFullscreen();
     else if (canSwitchDevice() && inRect(DEVICE_BTN)) TouchUI.choose(TouchUI.on ? "pc" : "phone");
     else if (typeof Profile !== "undefined" && inRect(NAME_BTN)) Profile.ask();
     else if (inRect(CONTROLS_BTN)) { saveSettings(); state = "controls"; rebinding = null; }
