@@ -1,15 +1,17 @@
 ﻿"use strict";
-// TRD online: salas de hasta 4 jugadores (cooperativo o versus) con PeerJS (WebRTC).
+// TRD online: salas de hasta 6 jugadores (cooperativo o versus) con PeerJS (WebRTC).
 // El anfitrion ejecuta toda la partida; los clientes envian su posicion / apuntado / ataque y reciben el estado ~20 veces por segundo.
 // Usa las variables globales de game.js (state, fighters, player, enemies, ...).
 const Net = (() => {
   const PREFIX = "trdwar-";                 // id de sala en el servidor de PeerJS = PREFIX + codigo
-  const COLORS = ["#ffe27a", "#7ad0ff", "#ff8a8a", "#9cff9c"];
+  const COLORS = ["#ffe27a", "#7ad0ff", "#ff8a8a", "#9cff9c", "#d79cff", "#ffa94d"];
+  const MAX_PLAYERS = 6;
+  const emptySlots = () => Array(MAX_PLAYERS).fill(null);
   const SNAP_DT = 0.05, INPUT_DT = 1 / 30;
   const SFX_EVENTS = ["rifle", "silenced", "enemyGun", "shotgun", "hit", "die", "hurt", "boom", "swing", "clang", "reload", "whiz"];
 
   let peer = null, hostConn = null, code = "", typed = "", status = "", notice = "";
-  let slots = [null, null, null, null];     // anfitrion: { id, c, conn }
+  let slots = emptySlots();                 // anfitrion: { id, c, conn }
   let lobbyView = { mode: "coop", slots: [] };   // lo que se ve en el lobby (en el anfitrion y en los clientes)
   let mode = "coop", mySel = "sergiy", myId = 0, joinTimer = null;
   let snapT = 0, inputT = 0, overSent = false;
@@ -30,7 +32,7 @@ const Net = (() => {
     try { if (hostConn) hostConn.close(); } catch (e) {}
     for (const s of slots) if (s && s.conn) try { s.conn.close(); } catch (e) {}
     try { if (peer) peer.destroy(); } catch (e) {}
-    peer = null; hostConn = null; slots = [null, null, null, null]; code = "";
+    peer = null; hostConn = null; slots = emptySlots(); code = "";
   }
   // salir de la sala / partida y volver al menu
   function leave() {
@@ -56,7 +58,7 @@ const Net = (() => {
       peer = p;
       p.on("open", () => {
         status = "";
-        slots = [{ id: 0, c: mySel, n: Profile.name, conn: null }, null, null, null];
+        slots = emptySlots(); slots[0] = { id: 0, c: mySel, n: Profile.name, conn: null };
         online = { role: "host", mode, myId: 0 };
         state = "lobby"; broadcastLobby();
       });
@@ -346,7 +348,7 @@ const Net = (() => {
     bg();
     text("ONLINE", W / 2, 70, "bold 54px Impact, sans-serif", "#3ddc55");
     drawButton(BTN.hostCoop, 22); drawButton(BTN.hostM1, 22); drawButton(BTN.hostM2, 22); drawButton(BTN.hostVs, 22);
-    text("up to 4 players · co-op, Mission 1 (day), Mission 2 (night), or versus", W / 2, 304, "14px sans-serif", "#bbb");
+    text("up to 6 players · co-op, Mission 1 (day), Mission 2 (night), or versus", W / 2, 304, "14px sans-serif", "#bbb");
     text("— or join a friend's room —", W / 2, 328, "bold 16px sans-serif", "#ffe27a");
     ctx.fillStyle = "#1b2a1b"; rr(CODE_BOX.x, CODE_BOX.y, CODE_BOX.w, CODE_BOX.h, 10); ctx.fill();
     ctx.strokeStyle = "#ffe27a"; ctx.lineWidth = 3; rr(CODE_BOX.x, CODE_BOX.y, CODE_BOX.w, CODE_BOX.h, 10); ctx.stroke();
@@ -363,14 +365,15 @@ const Net = (() => {
     drawButton(BTN.leave, 16);
     text("ROOM " + (isHost ? code : "(connected)"), W / 2, 40, "bold 40px Impact, sans-serif", "#3ddc55");
     text((lobbyView.mode === "versus" ? "VERSUS · free-for-all, 3 min, most kills wins" : MISSIONS[lobbyView.mode] ? "MISSION " + MISSIONS[lobbyView.mode].n + ": kill " + MISSIONS[lobbyView.mode].kills + " Russians and survive " + MISSIONS[lobbyView.mode].time / 60 + " minutes, together" : "CO-OP · survive together against the Z soldiers") + (isHost ? "  ·  give the code to your friends" : ""), W / 2, 82, "bold 15px sans-serif", "#ffe27a");
-    for (let i = 0; i < 4; i++) {
-      const s = lobbyView.slots[i], x = 25 + i * 235, y = 110, w = 220, h = 70;
+    for (let i = 0; i < MAX_PLAYERS; i++) {
+      const s = lobbyView.slots[i], x = 14 + i * 157, y = 108, w = 147, h = 86;
       ctx.fillStyle = s ? "#1f3a1f" : "#141c14"; rr(x, y, w, h, 12); ctx.fill();
       ctx.strokeStyle = s ? COLORS[i] : "#2a3a2a"; ctx.lineWidth = 3; rr(x, y, w, h, 12); ctx.stroke();
       if (s) {
-        text(nameOf(i) + (i === myId ? " (you)" : "") + (i === 0 ? " · host" : ""), x + 14, y + 24, "bold 18px sans-serif", COLORS[i], "left");
-        text(CHAR_NAMES[s.c] || s.c, x + 14, y + 50, "15px sans-serif", "#ddd", "left");
-      } else text("waiting for player...", x + w / 2, y + h / 2, "14px sans-serif", "#556");
+        text(nameOf(i), x + w / 2, y + 22, "bold 15px sans-serif", COLORS[i]);
+        text(CHAR_NAMES[s.c] || s.c, x + w / 2, y + 46, "13px sans-serif", "#ddd");
+        text([i === myId ? "you" : "", i === 0 ? "host" : ""].filter(Boolean).join(" · "), x + w / 2, y + 68, "12px sans-serif", "#9ab");
+      } else text("waiting...", x + w / 2, y + h / 2, "13px sans-serif", "#556");
     }
     text("Pick your soldier", 25, 214, "bold 16px sans-serif", "#cfd8c4", "left");
     layoutCards(false);
@@ -414,7 +417,8 @@ const Net = (() => {
     else {   // el anfitrion ve sus fps y el ping y fps de cada amigo
       const others = slots.filter(s => s && s.conn);
       const line = others.map(s => nameOf(s.id) + ": " + ms(s.ping) + (s.fps ? " · " + s.fps + " fps" : ""));
-      text(["you: " + fps + " fps", ...line].join("   |   "), W / 2, 52, "12px sans-serif", bad(0, fps) || others.some(s => bad(s.ping, s.fps)) ? "#ff9c9c" : "#cfd8c4");
+      const all = ["you: " + fps + " fps", ...line], color = bad(0, fps) || others.some(s => bad(s.ping, s.fps)) ? "#ff9c9c" : "#cfd8c4";
+      for (let i = 0; i < all.length; i += 3) text(all.slice(i, i + 3).join("   |   "), W / 2, 52 + (i / 3) * 15, "12px sans-serif", color);
     }
     if (online.mode === "versus") {
       const t = Math.max(0, Math.ceil(vsTime));
