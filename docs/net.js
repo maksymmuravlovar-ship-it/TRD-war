@@ -14,6 +14,10 @@ const Net = (() => {
   let mode = "coop", mySel = "sergiy", myId = 0, joinTimer = null;
   let snapT = 0, inputT = 0, overSent = false;
 
+  // si hay datos atascados sin enviar, no se anade otro estado a la cola (se manda uno mas nuevo despues)
+  const MAX_BACKLOG = 8000;                 // bytes pendientes en el canal
+  const congested = c => !!(c && c.dataChannel && c.dataChannel.bufferedAmount > MAX_BACKLOG);
+  let ping = null, pingT = 0, fps = 0, frames = 0, fpsFrom = 0;
   const nameOf = id => (lobbyView.slots[id] && lobbyView.slots[id].n) || "P" + (id + 1);
   const randCode = () => { const L = "ABCDEFGHJKLMNPQRSTUVWXYZ"; let s = ""; for (let i = 0; i < 4; i++) s += L[Math.floor(Math.random() * L.length)]; return s; };
   const send = (c, m) => { try { if (c && c.open) c.send(m); } catch (e) {} };
@@ -96,6 +100,7 @@ const Net = (() => {
     const i = conn.slotId; if (i === undefined || !m) return;
     if (m.t === "hello" && state === "lobby") { slots[i].n = Profile.clean(m.n); broadcastLobby(); }
     else if (m.t === "pick" && state === "lobby" && CHAR_STATS[m.c]) { slots[i].c = m.c; broadcastLobby(); }
+    else if (m.t === "ping") send(conn, { t: "pong", s: m.s });
     else if (m.t === "i") { const f = fighters.find(o => o.id === i); if (f) f.inp = m; }
     else if (m.t === "iv") { const f = fighters.find(o => o.id === i); if (f) invApply(f, m.k, m.a, m.b); }
     else if (m.t === "sp") { const f = fighters.find(o => o.id === i); if (f && !f.dead) special(f); }
@@ -164,7 +169,7 @@ const Net = (() => {
     if (snapT >= SNAP_DT) {
       snapT = 0;
       const base = snapshot();
-      for (const sl of slots) if (sl && sl.conn) send(sl.conn, snapFor(base, fighters.find(o => o.id === sl.id)));
+      for (const sl of slots) if (sl && sl.conn && !congested(sl.conn)) send(sl.conn, snapFor(base, fighters.find(o => o.id === sl.id)));
     }
     else if (evq.length > 120) evq.length = 120;
     if (state === "over" && !overSent) {
@@ -198,6 +203,7 @@ const Net = (() => {
     else if (m.t === "lobby") { lobbyView = m; if (online) online.mode = m.mode; }
     else if (m.t === "start") startClient(m);
     else if (m.t === "s") applySnap(m);
+    else if (m.t === "pong") ping = Math.round(performance.now() - m.s);
     else if (m.t === "over") {
       for (const a of m.f) { const o = fighters.find(f => f.id === a.i); if (o) { o.kills = a.k; o.deaths = a.de; } }
       playTime = m.pt; kills = m.k; score = m.sc; missionWon = !!m.w; state = "over"; mouse.down = false;
@@ -219,6 +225,7 @@ const Net = (() => {
     });
     player = fighters.find(f => f.id === myId);
     playTime = 0; kills = 0; score = 0; vsTime = VS_TIME; inputT = 0;
+    ping = null; pingT = 0; fps = 0; frames = 0; fpsFrom = performance.now();
     updateCamera();
     state = "play"; lockMouse();
   }
@@ -273,7 +280,12 @@ const Net = (() => {
       me.angle = Math.atan2(mouse.y + cam.y - (me.y - 9), mouse.x + cam.x - me.x);
     } else { me.moving = false; updateCamera(); }
     inputT += dt;
-    if (inputT >= INPUT_DT) {
+    frames++;
+    const now = performance.now();
+    if (now - fpsFrom >= 1000) { fps = Math.round(frames * 1000 / (now - fpsFrom)); frames = 0; fpsFrom = now; }
+    pingT += dt;
+    if (pingT >= 1) { pingT = 0; send(hostConn, { t: "ping", s: now }); }
+    if (inputT >= INPUT_DT && !congested(hostConn)) {
       inputT = 0;
       send(hostConn, { t: "i", x: r(me.x), y: r(me.y), a: +me.angle.toFixed(3), dx, dy, mv: me.moving ? 1 : 0, f: mouse.down && !me.dead ? 1 : 0, r: keys[b1.reload] ? 1 : 0 });
     }
@@ -393,6 +405,7 @@ const Net = (() => {
   // ---------- HUD y resultados ----------
   function drawHUD() {
     ctx.textBaseline = "top";
+    if (online.role === "client") text("ping " + (ping === null ? "..." : ping + " ms") + " · " + fps + " fps", W / 2, 52, "12px sans-serif", ping > 200 || fps < 30 ? "#ff9c9c" : "#cfd8c4");
     if (online.mode === "versus") {
       const t = Math.max(0, Math.ceil(vsTime));
       text(Math.floor(t / 60) + ":" + String(t % 60).padStart(2, "0"), W / 2, 22, "bold 28px sans-serif", t <= 15 ? "#ff7a7a" : "#fff");
