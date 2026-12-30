@@ -68,8 +68,7 @@ const TouchUI = (() => {
     if (p.hasGun && !p.fists) list.push({ id: "reload", x: W - 270, y: 545, r: 32, label: "RELOAD" });
     if (p.char === "operator" || p.char === "medic") list.push({ id: "ability", x: W - 225, y: 330, r: 38, label: p.char === "medic" ? "DROP" : "DRONE" });
     if (p.hasGun && (p.char === "mp5" || MELEE[p.char])) list.push({ id: "swap", x: W - 100, y: 285, r: 30, label: "SWAP" });
-    const near = nearestPickup(p);
-    if (near) list.push({ id: "pick", x: W / 2, y: 440, r: 36, label: "TAKE" });
+    list.push({ id: "pick", x: W - 55, y: 355, r: 36, label: "TAKE", ready: !!nearestPickup(p) });   // siempre visible; verde si hay algo que coger
     return list;
   }
   function press(id) {
@@ -128,6 +127,30 @@ const TouchUI = (() => {
       else if (state !== "play" && dragSlider) { setMouse(t); setSliderFromMouse(dragSlider); }
     }
   }, { passive: false });
+  // al soltar se dispara: rafaga corta con armas automaticas, un tiro (o golpe) con el resto
+  function fire() {
+    const M = meleeNow(player), w = WEAPONS[player.weaponIdx];
+    const n = !M && (player.weaponIdx === 0 || player.weaponIdx === 2) ? 3 : 1;
+    tapFire = Math.max(0.1, Math.max(0, player.shotTimer) + (M ? 0 : w.delay * (n - 0.5)));
+  }
+  // por donde van a salir las balas (o hasta donde llega el golpe)
+  function drawAim() {
+    if (aim.id === null || !player || player.dead || player.drone || Math.hypot(aim.dx, aim.dy) <= 0.3) return;
+    const x = player.x - cam.x, y = player.y - 9 - cam.y, M = meleeNow(player), w = WEAPONS[player.weaponIdx];
+    ctx.fillStyle = "rgba(255,255,255,.18)"; ctx.strokeStyle = "rgba(255,255,255,.75)"; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(x, y);
+    if (M) ctx.arc(x, y, M.range, angle - M.arc, angle + M.arc);
+    else {
+      const max = Math.min(340, w.speed * (w.life || 1.2)), half = Math.max(0.035, w.spread);
+      for (let i = 0; i <= 6; i++) {   // cada borde del cono se corta en arboles y casas
+        const a = angle - half + (i / 6) * 2 * half;
+        let d = 20;
+        while (d < max && !segBlocked(player.x, player.y - 9, player.x + Math.cos(a) * (d + 10), player.y - 9 + Math.sin(a) * (d + 10))) d += 10;
+        ctx.lineTo(x + Math.cos(a) * d, y + Math.sin(a) * d);
+      }
+    }
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+  }
   function end(ev) {
     for (const t of ev.changedTouches) {
       if (mine.delete(t.identifier) && ev.cancelable) ev.preventDefault();
@@ -135,8 +158,11 @@ const TouchUI = (() => {
       held.delete(t.identifier);
       if (t.identifier === move.id) { move.id = null; move.dx = move.dy = 0; }
       if (t.identifier === aim.id) {
-        if (!aim.dragged && state === "play" && player && !player.dead) { autoAim(player); angle = player.angle; tapFire = 0.25; }   // toque = disparo al mas cercano
-        aim.id = null; aim.dx = aim.dy = 0;
+        if (ev.type !== "touchcancel" && state === "play" && player && !player.dead) {
+          if (!aim.dragged) { autoAim(player); angle = player.angle; fire(); }   // toque = disparo al mas cercano
+          else if (Math.hypot(aim.dx, aim.dy) > 0.3) { angle = Math.atan2(aim.dy, aim.dx); fire(); }   // volver al centro = cancelar
+        }
+        aim.id = null; aim.dx = aim.dy = 0; aim.dragged = false;
       }
     }
   }
@@ -162,7 +188,7 @@ const TouchUI = (() => {
     const pull = Math.hypot(aim.dx, aim.dy);
     if (pull > 0.3) angle = Math.atan2(aim.dy, aim.dx);
     else if (!aim.dragged && tapFire <= 0 && move.id !== null) angle = Math.atan2(move.dy, move.dx);   // sin apuntar, mira hacia donde camina
-    mouse.down = pull > 0.55 || tapFire > 0;
+    mouse.down = tapFire > 0;
     tapFire = Math.max(0, tapFire - dt);
     mouse.x = player.x - cam.x + Math.cos(angle) * 120; mouse.y = player.y - 9 - cam.y + Math.sin(angle) * 120;
   }
@@ -174,6 +200,7 @@ const TouchUI = (() => {
   function draw() {
     if (!on || state !== "play" || invOpen) return;
     ctx.save();
+    drawAim();
     for (const [s, x, col] of [[move, 130, "120,190,255"], [aim, W - 130, "255,110,90"]]) {
       const ox = s.id === null ? x : s.ox, oy = s.id === null ? 440 : s.oy;
       circle(ox, oy, R, `rgba(${col},.14)`, `rgba(${col},.55)`);
@@ -181,7 +208,7 @@ const TouchUI = (() => {
     }
     ctx.textAlign = "center"; ctx.textBaseline = "middle";
     for (const b of buttons()) {
-      circle(b.x, b.y, b.r, b.id === "pick" ? "rgba(60,160,60,.75)" : b.id === "ability" ? "rgba(230,170,30,.75)" : "rgba(0,0,0,.45)", "rgba(255,255,255,.7)");
+      circle(b.x, b.y, b.r, b.ready ? "rgba(40,200,70,.9)" : b.id === "ability" ? "rgba(230,170,30,.75)" : "rgba(0,0,0,.45)", "rgba(255,255,255,.7)");
       ctx.fillStyle = "#fff"; ctx.font = "bold " + (b.label.length > 4 ? 11 : 14) + "px sans-serif"; ctx.fillText(b.label, b.x, b.y);
     }
     ctx.restore();

@@ -100,7 +100,7 @@ const Net = (() => {
     const i = conn.slotId; if (i === undefined || !m) return;
     if (m.t === "hello" && state === "lobby") { slots[i].n = Profile.clean(m.n); broadcastLobby(); }
     else if (m.t === "pick" && state === "lobby" && CHAR_STATS[m.c]) { slots[i].c = m.c; broadcastLobby(); }
-    else if (m.t === "ping") send(conn, { t: "pong", s: m.s });
+    else if (m.t === "ping") { if (slots[i]) { slots[i].ping = m.p; slots[i].fps = m.f; } send(conn, { t: "pong", s: m.s }); }
     else if (m.t === "i") { const f = fighters.find(o => o.id === i); if (f) f.inp = m; }
     else if (m.t === "iv") { const f = fighters.find(o => o.id === i); if (f) invApply(f, m.k, m.a, m.b); }
     else if (m.t === "sp") { const f = fighters.find(o => o.id === i); if (f && !f.dead) special(f); }
@@ -121,7 +121,8 @@ const Net = (() => {
     player.kills = 0; player.deaths = 0;
     if (mode === "versus") for (const f of fighters) respawnRandom(f);   // cada uno en un sitio distinto
     hookSfx();
-    overSent = false; snapT = 0;
+    overSent = false; snapT = 0; fps = 0; frames = 0; fpsFrom = performance.now();
+    for (const s of slots) if (s) { s.ping = null; s.fps = 0; }
     sendAll({
       t: "start", mode, biome: biomeId, day: daytime ? 1 : 0,
       items: world.items.map(it => [it.name, it.x, it.y, it.w, it.h, it.kind]),
@@ -165,6 +166,9 @@ const Net = (() => {
     return Object.assign({}, base, { e: base.e.filter(near), b: base.b.filter(near), eb: base.eb.filter(near) });
   }
   function hostTick(dt) {
+    frames++;
+    const now = performance.now();
+    if (now - fpsFrom >= 1000) { fps = Math.round(frames * 1000 / (now - fpsFrom)); frames = 0; fpsFrom = now; }
     snapT += dt;
     if (snapT >= SNAP_DT) {
       snapT = 0;
@@ -284,7 +288,7 @@ const Net = (() => {
     const now = performance.now();
     if (now - fpsFrom >= 1000) { fps = Math.round(frames * 1000 / (now - fpsFrom)); frames = 0; fpsFrom = now; }
     pingT += dt;
-    if (pingT >= 1) { pingT = 0; send(hostConn, { t: "ping", s: now }); }
+    if (pingT >= 1) { pingT = 0; send(hostConn, { t: "ping", s: now, p: ping, f: fps }); }
     if (inputT >= INPUT_DT && !congested(hostConn)) {
       inputT = 0;
       send(hostConn, { t: "i", x: r(me.x), y: r(me.y), a: +me.angle.toFixed(3), dx, dy, mv: me.moving ? 1 : 0, f: mouse.down && !me.dead ? 1 : 0, r: keys[b1.reload] ? 1 : 0 });
@@ -405,7 +409,13 @@ const Net = (() => {
   // ---------- HUD y resultados ----------
   function drawHUD() {
     ctx.textBaseline = "top";
-    if (online.role === "client") text("ping " + (ping === null ? "..." : ping + " ms") + " · " + fps + " fps", W / 2, 52, "12px sans-serif", ping > 200 || fps < 30 ? "#ff9c9c" : "#cfd8c4");
+    const ms = v => typeof v === "number" ? v + " ms" : "...", bad = (p, f) => p > 200 || (f > 0 && f < 30);
+    if (online.role === "client") text("ping " + ms(ping) + " · " + fps + " fps", W / 2, 52, "12px sans-serif", bad(ping, fps) ? "#ff9c9c" : "#cfd8c4");
+    else {   // el anfitrion ve sus fps y el ping y fps de cada amigo
+      const others = slots.filter(s => s && s.conn);
+      const line = others.map(s => nameOf(s.id) + ": " + ms(s.ping) + (s.fps ? " · " + s.fps + " fps" : ""));
+      text(["you: " + fps + " fps", ...line].join("   |   "), W / 2, 52, "12px sans-serif", bad(0, fps) || others.some(s => bad(s.ping, s.fps)) ? "#ff9c9c" : "#cfd8c4");
+    }
     if (online.mode === "versus") {
       const t = Math.max(0, Math.ceil(vsTime));
       text(Math.floor(t / 60) + ":" + String(t % 60).padStart(2, "0"), W / 2, 22, "bold 28px sans-serif", t <= 15 ? "#ff7a7a" : "#fff");

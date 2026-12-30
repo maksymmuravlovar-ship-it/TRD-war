@@ -32,8 +32,8 @@
   const standalone = matchMedia("(display-mode: standalone)").matches || matchMedia("(display-mode: fullscreen)").matches || navigator.standalone;
   if (!location.protocol.startsWith("http") || /Electron/i.test(navigator.userAgent) || standalone) return;
   let deferred = null, wantBtn = true;   // siempre visible en la web: si el navegador no da el aviso automatico, se muestran instrucciones
-  // el boton se ve en los menus y se esconde durante la partida
-  setInterval(() => { btn.style.display = wantBtn && !(typeof state !== "undefined" && state === "play") ? "block" : "none"; }, 250);
+  // el boton solo se ve en el menu principal (en otras pantallas tapaba cosas, como el codigo de la sala)
+  setInterval(() => { btn.style.display = wantBtn && (typeof state === "undefined" || state === "menu") ? "block" : "none"; }, 250);
   const ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
   window.addEventListener("beforeinstallprompt", e => { e.preventDefault(); deferred = e; wantBtn = true; });
   window.addEventListener("appinstalled", () => { deferred = null; wantBtn = false; });
