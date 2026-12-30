@@ -64,7 +64,7 @@ const TouchUI = (() => {
       { id: "inv", x: 36, y: 142, r: 24, label: "BAG" },
     ];
     if (!p || p.dead) return list;
-    list.push({ id: "use", x: W - 285, y: 440, r: 34, label: "HEAL" });
+    list.push({ id: "use", x: 55, y: 355, r: 34, label: "HEAL" });
     if (p.hasGun && !p.fists) list.push({ id: "reload", x: W - 250, y: 510, r: 32, label: "RELOAD" });
     if (p.char === "operator" || p.char === "medic") list.push({ id: "ability", x: W - 225, y: 330, r: 38, label: p.char === "medic" ? "DROP" : "DRONE" });
     if (p.hasGun && (p.char === "mp5" || MELEE[p.char])) list.push({ id: "swap", x: W - 100, y: 285, r: 30, label: "SWAP" });
@@ -135,7 +135,9 @@ const TouchUI = (() => {
   }
   // por donde van a salir las balas (o hasta donde llega el golpe)
   function drawAim() {
-    if (aim.id === null || !player || player.dead || player.drone || Math.hypot(aim.dx, aim.dy) <= 0.3) return;
+    if (!player || player.dead || player.drone) return;
+    if (on && (aim.id === null || Math.hypot(aim.dx, aim.dy) <= 0.3)) return;
+    const angle = player.angle;
     const x = player.x - cam.x, y = player.y - 9 - cam.y, M = meleeNow(player), w = WEAPONS[player.weaponIdx];
     ctx.fillStyle = "rgba(255,255,255,.18)"; ctx.strokeStyle = "rgba(255,255,255,.75)"; ctx.lineWidth = 2;
     ctx.beginPath(); ctx.moveTo(x, y);
@@ -198,7 +200,8 @@ const TouchUI = (() => {
     ctx.lineWidth = 3; ctx.strokeStyle = line; ctx.stroke();
   }
   function draw() {
-    if (!on || state !== "play" || invOpen) return;
+    if (state !== "play" || invOpen) return;
+    if (!on) { if (settings.aimLine !== false) { ctx.save(); drawAim(); ctx.restore(); } return; }   // PC: segun Settings
     ctx.save();
     drawAim();
     for (const [s, x, col] of [[move, 130, "120,190,255"], [aim, W - 130, "255,110,90"]]) {

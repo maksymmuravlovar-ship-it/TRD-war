@@ -1854,6 +1854,8 @@ const canSwitchDevice = () => typeof TouchUI !== "undefined" && (settingsBack ==
 const NAME_BTN = { label: "", x: 280, y: 250, w: 400, h: 34 };
 const BACK_BTN = { label: "Back", x: 330, y: 514, w: 300, h: 50 };
 const FULL_BTN = { label: "", x: 720, y: 70, w: 220, h: 40 };
+const AIM_BTN = { label: "", x: 20, y: 70, w: 220, h: 40 };   // guia de punteria en PC (en el movil sale siempre al apuntar)
+const onPC = () => !(typeof TouchUI !== "undefined" && TouchUI.on);
 const isFullscreen = () => !!(document.fullscreenElement || document.webkitFullscreenElement);
 function toggleFullscreen() {
   const el = document.documentElement, enter = el.requestFullscreen || el.webkitRequestFullscreen;
@@ -1881,6 +1883,7 @@ function setSliderFromMouse(s) {
 }
 function drawSettings() {
   drawCenterText([{ text: "SETTINGS", font: "bold 54px sans-serif", color: "#3ddc55" }], 90);
+  if (onPC()) { AIM_BTN.label = "Aim line: " + (settings.aimLine !== false ? "ON" : "OFF"); drawButton(AIM_BTN, 18); }
   FULL_BTN.label = isFullscreen() ? "⛶ Exit full screen" : "⛶ Full screen"; drawButton(FULL_BTN, 18);
   if (canSwitchDevice()) { DEVICE_BTN.label = "Playing on: " + (TouchUI.on ? "PHONE / TABLET" : "COMPUTER") + "  ⇄"; drawButton(DEVICE_BTN, 18); }
   if (typeof Profile !== "undefined") { NAME_BTN.label = "Name: " + (Profile.name || "Player") + "  ✎"; drawButton(NAME_BTN, 18); }
@@ -2289,6 +2292,7 @@ canvas.addEventListener("mousedown", ev => {
     if (s) { dragSlider = s; setSliderFromMouse(s); }
     else if (THEME_RECTS.find(inRect)) { settings.invTheme = THEME_RECTS.find(inRect).i; saveSettings(); }
     else if (inRect(FULL_BTN)) toggleFullscreen();
+    else if (onPC() && inRect(AIM_BTN)) { settings.aimLine = settings.aimLine === false; saveSettings(); }
     else if (canSwitchDevice() && inRect(DEVICE_BTN)) TouchUI.choose(TouchUI.on ? "pc" : "phone");
     else if (typeof Profile !== "undefined" && inRect(NAME_BTN)) Profile.ask();
     else if (inRect(CONTROLS_BTN)) { saveSettings(); state = "controls"; rebinding = null; }
