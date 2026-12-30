@@ -2404,17 +2404,27 @@ window.addEventListener("keyup", ev => { keys[keyName(ev)] = false; });
 
 // Escalar el juego para llenar la ventana / pantalla completa (mantiene la proporcion)
 function fitCanvas() {
+  // Area que de verdad se ve. En la app instalada del movil algunas medidas salen mas altas que la pantalla
+  // (se cortaba lo de abajo), asi que se usa la menor y el lienzo se coloca a mano.
+  const vv = window.visualViewport, de = document.documentElement || {};
+  const least = (...a) => Math.min(...a.filter(v => v > 0));
+  const vw = least(window.innerWidth, vv && vv.width, de.clientWidth), vh = least(window.innerHeight, vv && vv.height, de.clientHeight);
   // el lienzo se ensancha segun la forma de la ventana (asi no quedan bandas negras a los lados)
-  const nw = Math.max(BW, Math.min(1500, Math.round(H * window.innerWidth / window.innerHeight)));
+  const nw = Math.max(BW, Math.min(1500, Math.round(H * vw / vh)));
   if (nw !== canvas.width) {
     canvas.width = nw; W = RW = nw; OFFX = Math.round((nw - BW) / 2);
     fogCv.width = Math.ceil(nw / FOG_DIV);
   }
-  const s = Math.min(window.innerWidth / W, window.innerHeight / H);
-  canvas.style.width = Math.floor(W * s) + "px";
-  canvas.style.height = Math.floor(H * s) + "px";
+  const sc = Math.min(vw / W, vh / H), cw = Math.floor(W * sc), ch = Math.floor(H * sc);
+  canvas.style.position = "fixed";
+  canvas.style.width = cw + "px";
+  canvas.style.height = ch + "px";
+  canvas.style.left = Math.round((vv ? vv.offsetLeft : 0) + (vw - cw) / 2) + "px";
+  canvas.style.top = Math.round((vv ? vv.offsetTop : 0) + (vh - ch) / 2) + "px";
 }
 window.addEventListener("resize", fitCanvas);
+if (window.visualViewport) { window.visualViewport.addEventListener("resize", fitCanvas); window.visualViewport.addEventListener("scroll", fitCanvas); }
+if (typeof setInterval === "function") setInterval(fitCanvas, 500);   // al girar o abrir la app a veces las medidas llegan tarde
 fitCanvas();
 
 // arranca cuando todos los scripts (net.js) ya cargaron; si no, el primer fotograma podia fallar y congelar el juego
