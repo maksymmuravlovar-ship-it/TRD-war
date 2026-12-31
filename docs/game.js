@@ -7,7 +7,7 @@ const ctx = canvas.getContext("2d");
 const BW = 960;                                   // ancho base de los menus
 let W = canvas.width, RW = W, OFFX = 0;           // W = ancho de la camara (se adapta a la ventana); RW = ancho real; OFFX = margen para centrar los menus
 const H = canvas.height;
-const WW = 1536, WH = 960;                      // tamano del mapa (mas grande que la camara)
+let WW = 1536, WH = 960;                        // tamano del mapa (mas grande que la camara); el modo CS2 usa el suyo
 const cam = { x: 0, y: 0 };                     // esquina superior izquierda de la camara en el mapa
 function updateCamera() {
   const f = player && !player.dead ? player : spectated(player) || p2 || player;
@@ -203,9 +203,11 @@ const VS_MULT = 7, VS_TIME = 180, VS_RESPAWN = 4;   // en versus el daño se mul
 const RES_ALIVE = f => f && !f.dead;
 // Battle Royale: una sola vida, gana el ultimo jugador o equipo en pie
 const isBR = () => !!(online && online.mode === "br");
-const isPvp = () => isVersus() || isBR();
-const isAlly = (a, b) => isBR() && !!a && !!b && a.team === b.team;
-const spectated = f => (isBR() && f && fighters.find(o => !o.dead && o.team === f.team)) || fighters.find(o => !o.dead);
+const isCS = () => !!(online && online.mode === "cs");
+const isTeams = () => isBR() || isCS();   // una vida y equipos
+const isPvp = () => isVersus() || isTeams();
+const isAlly = (a, b) => isTeams() && !!a && !!b && a.team === b.team;
+const spectated = f => (isTeams() && f && fighters.find(o => !o.dead && o.team === f.team)) || fighters.find(o => !o.dead);
 let zone = null, winTeam = -1;   // zona segura { x, y, r0, r } y equipo ganador
 const ZONE_WAIT = 25, ZONE_SHRINK = 150, ZONE_MIN = 90, ZONE_LAST = 30, ZONE_DPS = 4, ZONE_END_DPS = 10;
 function zoneRadius(z, t) {
@@ -260,7 +262,7 @@ function drawZone() {   // en coordenadas de pantalla, por encima de la niebla
 function visionViewers() {
   const alive = fighters.filter(RES_ALIVE);
   if (isVersus() && RES_ALIVE(player)) return [player];
-  if (isBR() && player) { const mates = alive.filter(f => f.team === player.team); if (mates.length) return mates; }
+  if (isTeams() && player) { const mates = alive.filter(f => f.team === player.team); if (mates.length) return mates; }
   return alive;
 }
 const DRONE_CD = 10, DRONE_LIFE = 9, DRONE_R = 80, DRONE_DMG = 7, DRONE_SPEED = 290;
@@ -603,6 +605,7 @@ function resolveSolids(o, r) {
 }
 function pointSolid(x, y) {
   for (const s of world.solids) {
+    if (s.low) continue;
     if (s.circle ? Math.hypot(x - s.cx, y - s.cy) < s.r : (x > s.x0 && x < s.x1 && y > s.y0 && y < s.y1)) return true;
   }
   return false;
@@ -629,6 +632,7 @@ const angDiff = (a, b) => Math.atan2(Math.sin(a - b), Math.cos(a - b));
 function solidsNear(ox, oy, range) {
   const out = [];
   for (const s of world.solids) {
+    if (s.low) continue;
     if (s.circle) { const R = (s.mr || s.r) + range; if (Math.abs(s.cx - ox) < R && Math.abs(s.cy - oy) < R) out.push(s); }
     else if (s.x1 > ox - range && s.x0 < ox + range && s.y1 > oy - range && Math.min(s.y0, s.vy0 === undefined ? s.y0 : s.vy0) < oy + range) out.push(s);
   }
@@ -684,7 +688,7 @@ const bushAt = o => world.bushes.find(b => ((o.x - b.ex) / b.rx) ** 2 + ((o.y - 
 // poligono de lo que ve (ox, oy) mirando hacia "ang", cortado por los obstaculos
 function visPoly(ox, oy, ang, half, range, near) {
   const obs = solidsNear(ox, oy, range + 8);
-  const pts = [], push = (a, lim) => { const d = rayDist(ox, oy, a, lim, obs); pts.push([ox + Math.cos(a) * d, oy + Math.sin(a) * d]); };
+  const pts = [], push = (a, lim) => { let d = rayDist(ox, oy, a, lim, obs); if (d < lim && isCS()) d += 10; pts.push([ox + Math.cos(a) * d, oy + Math.sin(a) * d]); };
   if (half >= Math.PI) {   // circulo completo: rayos en angulos fijos (no dependen de hacia donde apuntas, asi no tiembla)
     const N = range > 400 ? 420 : 240;
     for (let i = 0; i < N; i++) push(Math.PI * 2 * i / N, range);
@@ -716,6 +720,7 @@ function resetGun(f) {
   if (!m) for (let i = 0; i < spareMags(f.char); i++) addAmmo(f, f.weaponIdx);
 }
 function reset() {
+  WW = 1536; WH = 960; if (typeof CS !== "undefined") CS.stop();
   pickBiome();
   daytime = MISSIONS[mission] ? MISSIONS[mission].day : mission === "creative" ? creativeDay : Math.random() < DAY_CHANCE;
   player = makeFighter(WW / 2, WH / 2, selected);
@@ -908,6 +913,7 @@ function moveFighter(o, dx, dy, dt, clampView, noDrone) {
   o.hurt = Math.max(0, o.hurt - dt);
   if (o.cd > 0) o.cd = Math.max(0, o.cd - dt);
   if (o.drone) { if (!noDrone) opDrone(o, dx, dy, dt); dx = 0; dy = 0; }   // el operador pilota el dron: las teclas lo manejan y el se queda quieto
+  if (typeof CS !== "undefined" && CS.frozen()) { dx = 0; dy = 0; }
   const len = Math.hypot(dx, dy) || 1;
   const sp = o.speed * (o.healT > 0 ? 0.5 : 1);   // curandote vas a media velocidad
   o.x = Math.max(o.r, Math.min(WW - o.r, o.x + (dx / len) * sp * dt));
@@ -929,7 +935,7 @@ function moveFighter(o, dx, dy, dt, clampView, noDrone) {
 }
 // Ataque: pala/cuchillo (melee) o arma de fuego con cargador
 function fighterAttack(o, fire, reload, dt) {
-  if (o.healT > 0) fire = false;   // comiendo o curandose no se ataca
+  if (o.healT > 0 || (typeof CS !== "undefined" && CS.busy(o))) fire = false;   // comiendo, curandose, plantando... no se ataca
   o.shotTimer -= dt;
   o.swingT = Math.max(0, o.swingT - dt);
   if (o.drone) return;
@@ -997,7 +1003,7 @@ function update(dt) {
     const inp = o.inp || {};
     o.hurt = Math.max(0, o.hurt - dt); if (o.cd > 0) o.cd = Math.max(0, o.cd - dt);
     if (o.drone) opDrone(o, inp.dx || 0, inp.dy || 0, dt);
-    else if (inp.x !== undefined) { o.x = Math.max(o.r, Math.min(WW - o.r, inp.x)); o.y = Math.max(o.r, Math.min(WH - o.r, inp.y)); resolveSolids(o, 9); }
+    else if (inp.x !== undefined && !(isCS() && (CS.frozen() || inp.rn !== CS.round()))) { o.x = Math.max(o.r, Math.min(WW - o.r, inp.x)); o.y = Math.max(o.r, Math.min(WH - o.r, inp.y)); resolveSolids(o, 9); }
     o.moving = !!inp.mv && !o.drone; if (o.moving) o.walk += dt * 12;
     o.bush = bushAt(o); o.hidden = !!o.bush;
     if (inp.a !== undefined) o.angle = inp.a;
@@ -1154,13 +1160,14 @@ function update(dt) {
   updateFx(dt);
 
   for (const f of fighters) if (f.hp <= 0 && !f.dead) {
-    f.dead = true; f.rt = isVersus() ? VS_RESPAWN : isBR() ? 0 : RESPAWN_TIME; f.drone = null; f.bush = null; f.hidden = false;
+    f.dead = true; f.rt = isVersus() ? VS_RESPAWN : isTeams() ? 0 : RESPAWN_TIME; f.drone = null; f.bush = null; f.hidden = false;
     if (f === player) mouse.down = false;
     float(f.x, f.y - 40, "Down!", "#ff8080");
     if (isPvp() && f.lastHitBy && f.lastHitBy !== f) f.lastHitBy.kills = (f.lastHitBy.kills || 0) + 1;
     f.deaths = (f.deaths || 0) + 1;
   }
-  if (isBR()) checkBR();
+  if (isCS()) CS.update(dt);
+  else if (isBR()) checkBR();
   else if (isVersus()) {   // versus: todos reaparecen solos en un punto al azar a los pocos segundos
     for (const f of fighters) if (f.dead) { f.rt -= dt; if (f.rt <= 0) respawnRandom(f); }
   } else {
@@ -1239,7 +1246,7 @@ function useMedkit(f, idx = -1) {
 const useTime = it => FOOD[it] ? EAT_TIME : MED_TIME;
 // Habilidad especial: dron (operador) o medkit (medico)
 function special(o) {
-  if ((state !== "play" && !online) || o.dead) return;
+  if ((state !== "play" && !online) || o.dead || (typeof CS !== "undefined" && CS.frozen())) return;
   if (o.char === "operator") opSpace(o);
   else if (o.char === "medic") {   // soltar un botiquin del inventario para que otro jugador lo recoja
     const i = o.inv.indexOf("medkit");
@@ -1616,7 +1623,7 @@ function abilityLine(o, key, steer) {
 function drawHUD() {
   if (p2) drawHotbarHUD(p2, "right", "#3a8fd8", "P2 " + CHAR_NAMES[p2.char], b2, false);
   if (online) Net.drawHUD();
-  if (biomeBanner > 0) {   // nombre del bioma al empezar
+  if (biomeBanner > 0 && !isCS()) {   // nombre del bioma al empezar
     ctx.globalAlpha = Math.min(1, biomeBanner); ctx.textAlign = "center"; ctx.textBaseline = "middle";
     ctx.font = "bold 40px Impact, sans-serif"; ctx.fillStyle = "#000"; ctx.fillText(biome.name + (daytime ? " · DAY" : " · NIGHT"), W / 2 + 2, 92);
     ctx.fillStyle = "#ffe27a"; ctx.fillText(biome.name + (daytime ? " · DAY" : " · NIGHT"), W / 2, 90); ctx.globalAlpha = 1;
@@ -1645,7 +1652,7 @@ function drawHUD() {
   }
   ctx.textBaseline = "top"; ctx.textAlign = "left"; ctx.fillStyle = "#fff";
   ctx.font = "bold 16px sans-serif";
-  if (!M && !freeRun) ctx.fillText(isBR() ? "Kills " + (player.kills || 0) : isVersus() ? "Kills " + (player.kills || 0) + "   Deaths " + (player.deaths || 0) : "Kills " + kills + "   Score " + score, 10, 10);
+  if (!M && !freeRun) if (!isCS()) ctx.fillText(isBR() ? "Kills " + (player.kills || 0) : isVersus() ? "Kills " + (player.kills || 0) + "   Deaths " + (player.deaths || 0) : "Kills " + kills + "   Score " + score, 10, 10);
   if (player.hidden) { ctx.fillStyle = "#9cff9c"; ctx.fillText("HIDDEN", 10, M || freeRun ? 10 : 32); }
   drawHotbarHUD(player, "left", "#d33", (p2 ? "P1 " : "") + "Health", b1, true);
 }
@@ -1681,7 +1688,7 @@ function drawHotbarHUD(f, side, barCol, label, bnd, numbers) {
   ctx.fillStyle = "#000b"; ctx.fillRect(x0, y0 - 32, total, 22);
   ctx.fillStyle = barCol; ctx.fillRect(x0 + 2, y0 - 30, (total - 4) * Math.max(0, f.hp) / f.maxHp, 18);
   ctx.fillStyle = "#fff"; ctx.font = "bold 13px sans-serif"; ctx.textAlign = "left";
-  ctx.fillText(f.dead ? label + (isBR() ? " · OUT" : " · DOWN, respawn in " + Math.ceil(f.rt) + "s") : label + " " + Math.max(0, Math.ceil(f.hp)) + " / " + f.maxHp, x0 + 8, y0 - 20);
+  ctx.fillText(f.dead ? label + (isTeams() ? " · OUT" : " · DOWN, respawn in " + Math.ceil(f.rt) + "s") : label + " " + Math.max(0, Math.ceil(f.hp)) + " / " + f.maxHp, x0 + 8, y0 - 20);
   // habilidad (texto sobre la vida)
   if (!f.dead) {
     const a = abilityLine(f, keyLabel(bnd.ability), "move keys");
@@ -2110,6 +2117,7 @@ function draw() {
   if (shake > 0) ctx.translate((Math.random() - 0.5) * shake, (Math.random() - 0.5) * shake);
   ctx.save(); ctx.translate(-Math.round(cam.x), -Math.round(cam.y));   // a partir de aqui: coordenadas del mapa
   drawGround();
+  if (typeof CS !== "undefined") CS.drawFloor();
   for (const p of pickups) {
     if (p.t < 3 && Math.floor(p.t * 6) % 2) continue;   // parpadea justo antes de desaparecer
     drawPickup(p);
@@ -2163,6 +2171,7 @@ function draw() {
   ctx.restore();   // vuelve a coordenadas de pantalla para el HUD
   if (state === "play" || state === "pause" || state === "over" || (online && state !== "menu" && state !== "online" && state !== "lobby")) drawFog();
   drawZone();
+  if (typeof CS !== "undefined") CS.drawBomb();
   drawHUD();
   ctx.restore();
   if (state === "play" && !(typeof TouchUI !== "undefined" && TouchUI.on)) drawCrosshair();

@@ -76,6 +76,8 @@ const TouchUI = (() => {
     if (p.hasGun && !p.fists) list.push({ id: "reload", x: W - 250, y: 510, r: 32, label: "RELOAD" });
     if (p.char === "operator" || p.char === "medic") list.push({ id: "ability", x: W - 225, y: 330, r: 38, label: p.char === "medic" ? "DROP" : "DRONE" });
     if (p.hasGun && (p.char === "mp5" || MELEE[p.char])) list.push({ id: "swap", x: W - 100, y: 285, r: 30, label: "SWAP" });
+    const act = typeof CS !== "undefined" && CS.on() && CS.canAct(p);   // CS2: mantener pulsado para plantar / desactivar
+    if (act) list.push({ id: "bomb", x: W - 150, y: 355, r: 42, label: act, ready: true });
     list.push({ id: "pick", x: W - 55, y: 355, r: 36, label: "TAKE", ready: !!nearestPickup(p) });   // siempre visible; verde si hay algo que coger
     return list;
   }
@@ -87,6 +89,7 @@ const TouchUI = (() => {
     else if (id === "swap") invDo(player, "fists");
     else if (id === "ability") { if (online) Net.ability(); else special(player); }
     else if (id === "reload") keys[b1.reload] = true;
+    else if (id === "bomb") keys[b1.pickup] = true;
   }
   // los 4 huecos de abajo tambien se pueden tocar
   function hotbarSlot(x, y) {
@@ -165,6 +168,7 @@ const TouchUI = (() => {
     for (const t of ev.changedTouches) {
       if (mine.delete(t.identifier) && ev.cancelable) ev.preventDefault();
       if (held.get(t.identifier) === "reload") keys[b1.reload] = false;
+      if (held.get(t.identifier) === "bomb") keys[b1.pickup] = false;
       held.delete(t.identifier);
       if (t.identifier === move.id) { move.id = null; move.dx = move.dy = 0; }
       if (t.identifier === aim.id) {
@@ -185,6 +189,7 @@ const TouchUI = (() => {
     keys[b1.left] = x < -0.35; keys[b1.right] = x > 0.35; keys[b1.up] = y < -0.35; keys[b1.down] = y > 0.35;
   }
   function release() {
+    if ([...held.values()].includes("bomb")) keys[b1.pickup] = false;
     move.id = aim.id = null; move.dx = move.dy = aim.dx = aim.dy = 0; tapFire = 0; held.clear();
     if (moving) { setKeys(0, 0); moving = false; }
     if (on) { mouse.down = false; if (typeof b1 !== "undefined") keys[b1.reload] = false; }
