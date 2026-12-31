@@ -182,7 +182,7 @@ const Net = (() => {
       t: "s", pt: Math.floor(playTime), k: kills, sc: score, vt: Math.ceil(vsTime),
       f: fighters.map(o => ({
         i: o.id, x: r(o.x), y: r(o.y), a: +o.angle.toFixed(2), hp: Math.ceil(o.hp), mh: o.maxHp, d: o.dead ? 1 : 0, h: o.hurt > 0 ? 1 : 0,
-        mv: o.moving ? 1 : 0, sw: o.swingT > 0 ? +o.swingT.toFixed(2) : 0, c: o.char, wi: o.weaponIdx, am: o.ammo, dn: o.drones, fs: o.fists ? 1 : 0, hg: o.hasGun ? 1 : 0, rl: o.reloadT > 0 ? 1 : 0,
+        mv: o.moving ? 1 : 0, sw: o.swingT > 0 ? +o.swingT.toFixed(2) : 0, c: o.char, wi: o.weaponIdx, am: o.ammo, fs: o.fists ? 1 : 0, hg: o.hasGun ? 1 : 0, rl: o.reloadT > 0 ? 1 : 0,
         cd: +o.cd.toFixed(1), dr: o.drone ? [r(o.drone.x), r(o.drone.y), +o.drone.t.toFixed(1), +o.drone.age.toFixed(1), o.drone.hp] : 0,
         rt: Math.ceil(o.rt || 0), k: o.kills || 0, de: o.deaths || 0, ht: +(o.healT || 0).toFixed(1), hi: o.healIt || 0, iv: o.inv.map(x => x === "medkit" ? "m" : x === "drone" ? "d" : x === "bomb" ? "b" : x === "fpv" ? "f" : x === "snickers" ? "s" : x === "apple" ? "a" : isAmmo(x) ? x.slice(4) : "-").join(""),
       })),
@@ -286,7 +286,7 @@ const Net = (() => {
       ids.add(a.i);
       const wasDead = o.dead;
       if (o === player && a.hp < o.hp) shake = Math.max(shake, 5);
-      o.hp = a.hp; o.maxHp = a.mh; o.dead = !!a.d; o.hurt = a.h ? 0.2 : 0; o.swingT = a.sw; o.weaponIdx = a.wi; o.ammo = a.am; o.drones = a.dn; o.fists = !!a.fs; o.hasGun = !!a.hg; o.reloadT = a.rl ? 1 : 0;
+      o.hp = a.hp; o.maxHp = a.mh; o.dead = !!a.d; o.hurt = a.h ? 0.2 : 0; o.swingT = a.sw; o.weaponIdx = a.wi; o.ammo = a.am; o.fists = !!a.fs; o.hasGun = !!a.hg; o.reloadT = a.rl ? 1 : 0;
       o.cd = a.cd; o.rt = a.rt; o.kills = a.k; o.deaths = a.de; o.speed = (CHAR_STATS[a.c] || CHAR_STATS.sergiy).speed;
       if (o.char !== a.c) o.char = a.c;
       o.healT = a.ht || 0; o.healIt = a.hi || "medkit";

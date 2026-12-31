@@ -151,7 +151,7 @@ const CS = (() => {
         f.char = f.nextChar; f.nextChar = null; const s = CHAR_STATS[f.char]; f.maxHp = s.hp; f.speed = s.speed; f.weaponIdx = weaponFor(f.char);
         if (f === player) selected = f.char;
       }
-      f.dead = false; f.hp = f.maxHp; f.hurt = 0; f.drone = null; f.drones = DRONES_TOTAL; f.healT = 0; f.cd = 0; f.lastHitBy = null;
+      f.dead = false; f.hp = f.maxHp; f.hurt = 0; f.drone = null; f.stash = undefined; f.healT = 0; f.cd = 0; f.lastHitBy = null;
       f.inv = invStart(f.char); resetGun(f); f.reloadT = 0; f.heat = 0; f.shotTimer = 0.3; f.swingT = 0; f.angle = side ? Math.PI : 0;
     }
     const ts = fighters.filter(f => sideOf(f.team) === 0), c = ts[Math.floor(Math.random() * ts.length)];

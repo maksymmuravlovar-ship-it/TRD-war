@@ -68,7 +68,7 @@ const MISSIONS = {
 };
 const EAT_TIME = 2;   // segundos que se tarda en comer
 const MED_HEAL = 25, MED_TIME = 5;   // cuanto cura cada botiquin y cuantos segundos tarda en usarse
-// ---- Inventario: 20 huecos por jugador. 0-3 = hotbar (teclas 1-4), 4-19 = mochila. Objetos: "medkit", "drone" (hueco 0 del operador, fijo) ----
+// ---- Inventario: 20 huecos por jugador. 0-3 = hotbar (teclas 1-4), 4-19 = mochila. Cada dron ocupa un hueco: "drone" (del operador) o "fpv" (recogido) ----
 const INV_SIZE = 20;
 const INV_THEMES = [
   { name: "Orange", frame: "#d98a3a", panel: "#a65a22", slot: "#7a3f17", line: "#e8a35a" },
@@ -77,8 +77,8 @@ const INV_THEMES = [
   { name: "Gray", frame: "#c4c4c4", panel: "#8c8c8c", slot: "#6a6a6a", line: "#dcdcdc" },
 ];
 const themeOf = () => INV_THEMES[settings.invTheme] || INV_THEMES[0];
-const ITEM_NAMES = { medkit: "Medkit (+" + MED_HEAL + " HP over " + MED_TIME + "s)", drone: "Kamikaze drone (locked)", snickers: "Snickers (+12 HP)", apple: "Apple (+8 HP)", ammo0: "AK-47 magazine", ammo1: "Pistol magazine", ammo2: "MP5-SD magazine", ammo3: "Shotgun shells", fpv: "Drone (use it, then the ability key detonates)", bomb: "Bomb (hold the pick-up key on site A or B to plant)" };
-function invNew(char) { const a = new Array(INV_SIZE).fill(null); if (char === "operator") a[0] = "drone"; return a; }
+const ITEM_NAMES = { medkit: "Medkit (+" + MED_HEAL + " HP over " + MED_TIME + "s)", drone: "Kamikaze drone (use it, then the ability key detonates)", snickers: "Snickers (+12 HP)", apple: "Apple (+8 HP)", ammo0: "AK-47 magazine", ammo1: "Pistol magazine", ammo2: "MP5-SD magazine", ammo3: "Shotgun shells", fpv: "Drone (use it, then the ability key detonates)", bomb: "Bomb (hold the pick-up key on site A or B to plant)" };
+function invNew(char) { const a = new Array(INV_SIZE).fill(null); if (char === "operator") a.fill("drone", 0, DRONES_TOTAL); return a; }
 function invStart(char) {
   const a = invNew(char);
   if (char === "medic") a.fill("medkit", 0, MEDIC_KITS);
@@ -96,12 +96,15 @@ const invCount = (f, id) => f.inv.filter(x => x === id).length;
 // al cambiar de personaje: el operador tiene el dron en el hueco 0; los demas no
 function invFixChar(f) {
   if (f.char === "operator") {
-    if (f.inv[0] !== "drone") { const it = f.inv[0]; f.inv[0] = "drone"; if (it && !invAdd(f, it)) invDropItem(f, it); }
-  } else if (f.inv[0] === "drone") f.inv[0] = null;
+    if (!f.inv.includes("drone")) for (let n = f.stash === undefined ? DRONES_TOTAL : f.stash; n > 0 && invAdd(f, "drone"); n--);
+    f.stash = undefined;
+  } else if (f.inv.includes("drone")) {
+    f.stash = invCount(f, "drone");
+    f.inv = f.inv.map(x => x === "drone" ? null : x);
+  }
 }
 function invSwap(f, a, b) {
   if (!(a >= 0 && a < INV_SIZE && b >= 0 && b < INV_SIZE) || a === b) return;
-  if (f.inv[a] === "drone" || f.inv[b] === "drone") return;
   const t = f.inv[a]; f.inv[a] = f.inv[b]; f.inv[b] = t;
 }
 function invDropItem(f, it) {
@@ -109,13 +112,13 @@ function invDropItem(f, it) {
     pickups.push({ kind: "ammo", w: +it.slice(4), x: f.x, y: f.y + 16, t: 60, noPick: f, noT: 1.5 });
     float(f.x, f.y - 45, "Ammo dropped", "#ffd27a"); return;
   }
-  if (it === "fpv") { pickups.push({ kind: "drone", x: f.x, y: f.y + 16, t: 60, noPick: f, noT: 1.5 }); float(f.x, f.y - 45, "Drone dropped", "#ffd27a"); return; }
+  if (it === "fpv" || it === "drone") { pickups.push({ kind: "drone", x: f.x, y: f.y + 16, t: 60, noPick: f, noT: 1.5 }); float(f.x, f.y - 45, "Drone dropped", "#ffd27a"); return; }
   if (it !== "medkit" && !FOOD[it]) return;
   pickups.push({ kind: it === "medkit" ? "med" : it, x: f.x, y: f.y + 16, t: 60, noPick: f, noT: 1.5 });
   float(f.x, f.y - 45, (FOOD[it] ? FOOD[it].name : "Medkit") + " dropped", "#ff8080");
 }
 function invDrop(f, i) {
-  const it = f.inv[i]; if (!it || it === "drone" || f.dead) return;
+  const it = f.inv[i]; if (!it || it === "bomb" || f.dead) return;
   f.inv[i] = null; invDropItem(f, it);
 }
 // accion de inventario: en un cliente online se pide al anfitrion
@@ -125,7 +128,7 @@ function invDo(f, kind, a, b) {
 }
 function invApply(f, kind, a, b) {
   if (!f || f.dead) return;
-  if (kind === "use") { if (a >= 0 && f.inv[a] === "drone") special(f); else if (a >= 0 && f.inv[a] === "fpv") useFpv(f, a); else useMedkit(f, a); }
+  if (kind === "use") { if (a >= 0 && f.inv[a] === "drone") special(f, a); else if (a >= 0 && f.inv[a] === "fpv") useFpv(f, a); else useMedkit(f, a); }
   else if (kind === "swap") invSwap(f, a, b);
   else if (kind === "drop") invDrop(f, a);
   else if (kind === "pick") pickupNear(f);
@@ -154,8 +157,7 @@ function pickupNear(f) {
   const say = (t, c) => float(f.x, f.y - 45, t, c || "#ffe27a");
   if (p.kind === "gun") takeGun(f, p, say);
   else if (p.kind === "drone") {
-    if (f.char === "operator") { f.drones++; p.t = 0; say("+1 drone", "#7dff8a"); }
-    else if (invAdd(f, "fpv")) { p.t = 0; say("+1 drone", "#7dff8a"); }
+    if (invAdd(f, "fpv")) { p.t = 0; say("+1 drone", "#7dff8a"); }
     else say("Inventory full", "#ffd27a");
   }
   else if (p.kind === "ammo") {
@@ -716,7 +718,7 @@ function makeFighter(x, y, char) {
   const st = CHAR_STATS[char];
   return {
     x, y, r: 14, hp: st.hp, maxHp: st.hp, angle: 0, speed: st.speed, hurt: 0, walk: 0, moving: false, char, cd: 0, drone: null,
-    ammo: startsMelee(char) ? 0 : magSizeOf(char), hasGun: !startsMelee(char), get mags() { return this.inv.filter(x => x === "ammo" + this.weaponIdx).length; }, drones: DRONES_TOTAL, reloadT: 0, heat: 0, shotTimer: 0, swingT: 0, weaponIdx: weaponFor(char), fists: startsMelee(char),
+    ammo: startsMelee(char) ? 0 : magSizeOf(char), hasGun: !startsMelee(char), get mags() { return this.inv.filter(x => x === "ammo" + this.weaponIdx).length; }, get drones() { return this.inv.filter(x => x === "drone" || x === "fpv").length; }, reloadT: 0, heat: 0, shotTimer: 0, swingT: 0, weaponIdx: weaponFor(char), fists: startsMelee(char),
     gotKits: char === "medic", inv: invStart(char), healT: 0,
   };
 }
@@ -784,7 +786,7 @@ function updateCreative(dt) {
     if ((it.wait -= dt) > 0) continue;
     it.ref = Object.assign({}, it.spec); pickups.push(it.ref);
   }
-  for (const f of fighters) { if (f.hasGun) for (let n = f.mags; n < spareMags(f.char) && addAmmo(f, f.weaponIdx); n++); f.drones = DRONES_TOTAL; }   // municion y drones sin limite
+  for (const f of fighters) { if (f.hasGun) for (let n = f.mags; n < spareMags(f.char) && addAmmo(f, f.weaponIdx); n++); if (f.char === "operator") for (let n = invCount(f, "drone"); n < DRONES_TOTAL && invAdd(f, "drone"); n++); }   // municion y drones sin limite
 }
 
 function spawnEnemy() {
@@ -1268,29 +1270,31 @@ function useMedkit(f, idx = -1) {
 }
 const useTime = it => FOOD[it] ? EAT_TIME : MED_TIME;
 // Habilidad especial: dron (operador) o medkit (medico)
-function special(o) {
+function special(o, slot) {
   if ((state !== "play" && !online) || o.dead || (typeof CS !== "undefined" && CS.frozen())) return;
   if (o.drone && o.char !== "operator") opSpace(o);   // detonar un dron recogido
-  else if (o.char === "operator") opSpace(o);
+  else if (o.char === "operator") opSpace(o, slot);
   else if (o.char === "medic") {   // soltar un botiquin del inventario para que otro jugador lo recoja
     const i = o.inv.indexOf("medkit");
     if (i >= 0) invDrop(o, i);
   }
 }
-function opSpace(o) {
+function opSpace(o, slot) {
   if (!o || o.dead || (state !== "play" && !online)) return;
   const d = o.drone;
   if (d) { if (d.age > 0.5) { droneBlast(d.x, d.y, o); o.drone = null; } }   // 2a pulsacion: detonar
   else if (o.healT > 0) return;
   else if (o.cd <= 0 && o.drones <= 0) { o.cd = 1; float(o.x, o.y - 45, "No drones left", "#ffd27a"); }
   else if (o.cd <= 0) {
-    o.drones--;
+    let i = slot >= 0 ? slot : o.inv.indexOf("drone");
+    if (i < 0) i = o.inv.indexOf("fpv");
+    o.inv[i] = null;   // el dron sale de su hueco
     o.drone = newDrone(o);
     o.cd = DRONE_CD; Sfx.swing(); float(o.x, o.y - 45, "Drone away!", "#9cd0ff");
   }
 }
 // ---- Drones con vida ----
-const DRONE_HP = 4, EDRONE_SPEED = 170, EDRONE_LIFE = 9, EDRONE_R = 70, EDRONE_DMG = 25, EDRONE_CD = 7;
+const DRONE_HP = 8, EDRONE_SPEED = 170, EDRONE_LIFE = 9, EDRONE_R = 70, EDRONE_DMG = 25, EDRONE_CD = 7;
 let edrones = [];   // drones de los pilotos rusos
 const droneHit = (d, x, y, extra = 0) => Math.hypot(d.x - x, d.y - 14 - y) < 18 + extra;   // vuela un poco por encima de su sombra
 function droneDown(d) { puff(d.x, d.y - 20, "#555", 14); puff(d.x, d.y - 20, "#ffb347", 8); float(d.x, d.y - 40, "Drone down!", "#ffd27a"); Sfx.die(); }
@@ -1802,14 +1806,7 @@ function drawHotbarHUD(f, side, barCol, label, bnd, numbers) {
     ctx.strokeStyle = th.line; ctx.lineWidth = 2; rr(sx, y0, S, S, 5); ctx.stroke();
     const it = f.inv[i];
     if (it) drawItemIcon(it, sx + S / 2, y0 + S / 2, S - 10);
-    if (it === "drone") {
-      if (f.drone) { ctx.fillStyle = "#4aa0d899"; rr(sx, y0, S, S, 5); ctx.fill(); ctx.fillStyle = "#fff"; ctx.font = "bold 11px sans-serif"; ctx.textAlign = "center"; ctx.fillText("LIVE", sx + S / 2, y0 + S - 8); }
-      else if (f.cd > 0 && f.drones > 0) { ctx.fillStyle = "#000a"; rr(sx, y0, S, S, 5); ctx.fill(); ctx.fillStyle = "#fff"; ctx.font = "bold 16px sans-serif"; ctx.textAlign = "center"; ctx.fillText(Math.ceil(f.cd), sx + S / 2, y0 + S / 2); }
-    }
-    if (it === "drone") {   // drones que quedan
-      if (f.drones <= 0 && !f.drone) { ctx.fillStyle = "#000b"; rr(sx, y0, S, S, 5); ctx.fill(); }
-      ctx.fillStyle = "#ffe27a"; ctx.font = "bold 11px sans-serif"; ctx.textAlign = "right"; ctx.fillText("x" + f.drones, sx + S - 3, y0 + 8);
-    }
+    if (it === "drone" && f.cd > 0) { ctx.fillStyle = "#000a"; rr(sx, y0, S, S, 5); ctx.fill(); ctx.fillStyle = "#fff"; ctx.font = "bold 16px sans-serif"; ctx.textAlign = "center"; ctx.fillText(Math.ceil(f.cd), sx + S / 2, y0 + S / 2); }
     if (numbers) { ctx.fillStyle = "#ffffffcc"; ctx.font = "bold 10px sans-serif"; ctx.textAlign = "left"; ctx.fillText(String(i + 1), sx + 4, y0 + 8); }
   }
   // municion (derecha)
@@ -1902,7 +1899,7 @@ function invClick(ev) {
   const L = invLayout(), r = L.rects.find(inRect), f = invOpen;
   if (!r) return;
   if (ev.button === 2) { if (f.inv[r.i]) invDo(f, "drop", r.i); invSel = -1; return; }
-  if (invSel < 0) { if (f.inv[r.i] && f.inv[r.i] !== "drone") invSel = r.i; }
+  if (invSel < 0) { if (f.inv[r.i]) invSel = r.i; }
   else { if (r.i !== invSel) invDo(f, "swap", invSel, r.i); invSel = -1; }
 }
 function drawPickup(p) {
