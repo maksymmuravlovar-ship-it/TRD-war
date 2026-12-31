@@ -92,7 +92,7 @@ const Net = (() => {
     };
     create();
   }
-  function lobbyMsg() { return { t: "lobby", mode, size: brSize, slots: slots.map(s => s ? { id: s.id, c: s.c, n: s.n, tm: s.tm } : null) }; }
+  function lobbyMsg() { return { t: "lobby", mode, size: brSize, map: brMap, slots: slots.map(s => s ? { id: s.id, c: s.c, n: s.n, tm: s.tm } : null) }; }
   function broadcastLobby() { lobbyView = lobbyMsg(); sendAll(lobbyView); }
   function onClientConn(conn) {
     conn.on("open", () => {
@@ -366,6 +366,13 @@ const Net = (() => {
   };
   const START_BTN = { label: "START", x: 330, y: 545, w: 300, h: 50 };
   const SIZE_BTNS = [1, 2, 3, 4].map((n, i) => ({ n, label: n === 1 ? "Solo" : "Teams of " + n, x: 250 + i * 128, y: 200, w: 120, h: 28 }));
+  const MAP_BTN = { label: "", x: 20, y: 545, w: 290, h: 50 };
+  const mapName = id => BIOMES[id] ? BIOMES[id].name : "Random";
+  function nextMap() {
+    const list = ["random", ...Object.keys(BIOMES)];
+    brMap = list[(list.indexOf(brMap) + 1) % list.length];
+    broadcastLobby();
+  }
   const TEAM_BTN = { label: "Change my team", x: 780, y: 200, w: 160, h: 28 };
   const CODE_BOX = { x: 330, y: 346, w: 300, h: 50 };
   function bg() {
@@ -418,6 +425,8 @@ const Net = (() => {
       if (isHost) for (const b of SIZE_BTNS) { drawButton(b, 14); if (b.n === lobbyView.size) { ctx.strokeStyle = "#ffe27a"; ctx.lineWidth = 4; rr(b.x, b.y, b.w, b.h, 10); ctx.stroke(); } }
       else text(lobbyView.size > 1 ? "Teams of " + lobbyView.size : "Solo", W / 2, 214, "bold 16px sans-serif", "#ffe27a");
       if (lobbyView.size > 1) drawButton(TEAM_BTN, 14);
+      if (isHost) { MAP_BTN.label = "Map: " + mapName(lobbyView.map) + "  ▸"; drawButton(MAP_BTN, 18); }
+      else text("Map: " + mapName(lobbyView.map), 165, 570, "bold 18px sans-serif", "#7ad0ff");
     }
     if (notice) text(notice, W / 2, 522, "bold 16px sans-serif", "#ff9c9c");
     layoutCards(false);
@@ -442,6 +451,7 @@ const Net = (() => {
       if (lobbyView.mode === "br") {
         const b = SIZE_BTNS.find(inRect);
         if (b && online.role === "host") { notice = ""; setSize(b.n); return; }
+        if (online.role === "host" && inRect(MAP_BTN)) { nextMap(); return; }
         if (lobbyView.size > 1 && inRect(TEAM_BTN)) { if (online.role === "host") nextTeam(0); else send(hostConn, { t: "team" }); return; }
       }
       const c = CARDS.find(inRect);

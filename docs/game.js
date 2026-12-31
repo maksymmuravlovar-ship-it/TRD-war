@@ -528,8 +528,9 @@ function makeGroundCanvas(g) {
 }
 // Sortea el bioma de la partida (distinto al anterior si se puede)
 let lastBiome = null;
+let brMap = "random";   // mapa de Battle Royale elegido por el anfitrion
 function pickBiome() {
-  const ids = MISSIONS[mission] ? [MISSIONS[mission].map] : mission === "creative" ? [creativeMap] : Object.keys(BIOMES).filter(k => k !== lastBiome);
+  const ids = isBR() && BIOMES[brMap] ? [brMap] : MISSIONS[mission] ? [MISSIONS[mission].map] : mission === "creative" ? [creativeMap] : Object.keys(BIOMES).filter(k => k !== lastBiome);
   biomeId = ids[Math.floor(Math.random() * ids.length)];
   if (!MISSIONS[mission]) lastBiome = biomeId;
   biome = BIOMES[biomeId];
