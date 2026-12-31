@@ -10,7 +10,7 @@ const H = canvas.height;
 const WW = 1536, WH = 960;                      // tamano del mapa (mas grande que la camara)
 const cam = { x: 0, y: 0 };                     // esquina superior izquierda de la camara en el mapa
 function updateCamera() {
-  const f = player && !player.dead ? player : fighters.find(o => !o.dead) || p2 || player;
+  const f = player && !player.dead ? player : spectated(player) || p2 || player;
   if (!f) return;
   cam.x = Math.max(0, Math.min(WW - W, f.x - W / 2));
   cam.y = Math.max(0, Math.min(WH - H, f.y - H / 2));
@@ -201,10 +201,66 @@ let fighters = [], online = null, netHost = false, evq = [], enemyIdSeq = 1, vsT
 const isVersus = () => !!(online && online.mode === "versus");
 const VS_MULT = 7, VS_TIME = 180, VS_RESPAWN = 4;   // en versus el daño se multiplica (la vida es 100, no 2)
 const RES_ALIVE = f => f && !f.dead;
+// Battle Royale: una sola vida, gana el ultimo jugador o equipo en pie
+const isBR = () => !!(online && online.mode === "br");
+const isPvp = () => isVersus() || isBR();
+const isAlly = (a, b) => isBR() && !!a && !!b && a.team === b.team;
+const spectated = f => (isBR() && f && fighters.find(o => !o.dead && o.team === f.team)) || fighters.find(o => !o.dead);
+let zone = null, winTeam = -1;   // zona segura { x, y, r0, r } y equipo ganador
+const ZONE_WAIT = 25, ZONE_SHRINK = 150, ZONE_MIN = 90, ZONE_LAST = 30, ZONE_DPS = 4, ZONE_END_DPS = 10;
+function zoneRadius(z, t) {
+  if (t <= ZONE_WAIT) return z.r0;
+  if (t <= ZONE_WAIT + ZONE_SHRINK) return z.r0 + (ZONE_MIN - z.r0) * (t - ZONE_WAIT) / ZONE_SHRINK;
+  return Math.max(0, ZONE_MIN * (1 - (t - ZONE_WAIT - ZONE_SHRINK) / ZONE_LAST));
+}
+// prepara la partida (anfitrion): zona, equipos separados por el mapa y botin repartido
+function setupBR() {
+  const x = WW * (0.3 + Math.random() * 0.4), y = WH * (0.3 + Math.random() * 0.4);
+  const r0 = Math.hypot(Math.max(x, WW - x), Math.max(y, WH - y));
+  zone = { x, y, r0, r: r0 }; winTeam = -1;
+  const teams = [...new Set(fighters.map(f => f.team))], turn = Math.random() * Math.PI * 2;
+  teams.forEach((t, i) => {
+    const a = turn + i * Math.PI * 2 / teams.length;
+    fighters.filter(f => f.team === t).forEach((f, k) => {
+      f.x = WW / 2 + Math.cos(a) * WW * 0.4 + (k % 2) * 34; f.y = WH / 2 + Math.sin(a) * WH * 0.4 + Math.floor(k / 2) * 34;
+      f.x = Math.max(30, Math.min(WW - 30, f.x)); f.y = Math.max(30, Math.min(WH - 30, f.y));
+      for (let n = 0; n < 3; n++) resolveSolids(f, 14);
+    });
+  });
+  const drop = o => {
+    const p = Object.assign({ x: 60 + Math.random() * (WW - 120), y: 60 + Math.random() * (WH - 120), t: 60 }, o);
+    for (let n = 0; n < 3; n++) resolveSolids(p, 16);
+    pickups.push(p);
+  };
+  for (const w of [0, 0, 2, 2, 3, 3]) drop({ kind: "gun", w, ammo: MAG_BY_WEAPON[w] });
+  for (const f of fighters) { drop({ kind: "ammo", w: f.hasGun ? f.weaponIdx : 0 }); drop({ kind: "med" }); }
+  for (const w of [0, 1, 2, 3]) drop({ kind: "ammo", w });
+  for (let i = 0; i < 6; i++) drop({ kind: i % 2 ? "apple" : "snickers" });
+}
+// zona + fin de la partida (anfitrion)
+function updateBR(dt) {
+  if (!zone) return;
+  zone.r = zoneRadius(zone, playTime);
+  const dps = playTime > ZONE_WAIT + ZONE_SHRINK ? ZONE_END_DPS : ZONE_DPS;
+  for (const f of fighters) if (!f.dead && Math.hypot(f.x - zone.x, f.y - zone.y) > zone.r) f.hp -= dps * dt;
+}
+function checkBR() {
+  const alive = [...new Set(fighters.filter(RES_ALIVE).map(f => f.team))];
+  if (alive.length <= 1) { winTeam = alive.length ? alive[0] : -1; state = "over"; }
+}
+function drawZone() {   // en coordenadas de pantalla, por encima de la niebla
+  if (!isBR() || !zone) return;
+  const x = zone.x - Math.round(cam.x), y = zone.y - Math.round(cam.y);
+  ctx.save();
+  ctx.fillStyle = "rgba(200,40,40,0.22)"; ctx.beginPath(); ctx.rect(0, 0, W, H); ctx.arc(x, y, zone.r, 0, Math.PI * 2, true); ctx.fill("evenodd");
+  ctx.strokeStyle = "#ff5a5a"; ctx.lineWidth = 4; ctx.beginPath(); ctx.arc(x, y, zone.r, 0, Math.PI * 2); ctx.stroke();
+  ctx.restore();
+}
 // quienes aportan vision: en coop todo el equipo; en versus solo yo (o todos si estoy muerto: espectador)
 function visionViewers() {
   const alive = fighters.filter(RES_ALIVE);
   if (isVersus() && RES_ALIVE(player)) return [player];
+  if (isBR() && player) { const mates = alive.filter(f => f.team === player.team); if (mates.length) return mates; }
   return alive;
 }
 const DRONE_CD = 10, DRONE_LIFE = 9, DRONE_R = 80, DRONE_DMG = 7, DRONE_SPEED = 290;
@@ -814,8 +870,8 @@ function swingShovel(o) {
     e.x += Math.cos(o.angle) * k; e.y += Math.sin(o.angle) * k;
     puff(e.x, e.y, "#cfcfcf", 6);
   }
-  if (isVersus()) for (const f of fighters) {   // en versus la pala / cuchillo tambien golpea a otros jugadores
-    if (f === o || f.dead) continue;
+  if (isPvp()) for (const f of fighters) {   // en versus / battle royale la pala / cuchillo tambien golpea a otros jugadores
+    if (f === o || f.dead || isAlly(f, o)) continue;
     if (Math.hypot(f.x - px, f.y - 9 - py) > RANGE + f.r) continue;
     let da = Math.atan2(f.y - 9 - py, f.x - px) - o.angle;
     da = Math.atan2(Math.sin(da), Math.cos(da));
@@ -825,8 +881,8 @@ function swingShovel(o) {
     puff(f.x, f.y, "#cfcfcf", 6);
   }
   Sfx.swing(); if (hitAny) Sfx.hit();
-  if (M.block && isVersus()) for (const b of bullets) {   // la pala tambien desvia balas de otros jugadores
-    if (b.owner === o || Math.hypot(b.x - px, b.y - py) > RANGE) continue;
+  if (M.block && isPvp()) for (const b of bullets) {   // la pala tambien desvia balas de otros jugadores
+    if (b.owner === o || isAlly(b.owner, o) || Math.hypot(b.x - px, b.y - py) > RANGE) continue;
     let da = Math.atan2(b.y - py, b.x - px) - o.angle; da = Math.atan2(Math.sin(da), Math.cos(da));
     if (Math.abs(da) <= 1.05) { b.life = 0; puff(b.x, b.y, "#ffe27a", 5); Sfx.clang(); }
   }
@@ -960,9 +1016,10 @@ function update(dt) {
     vsTime -= dt;
     if (vsTime <= 0) { vsTime = 0; state = "over"; return; }
   }
+  if (isBR()) updateBR(dt);
   if (mission === "creative") { updateCreative(dt); spawnTimer = 1; }
   spawnTimer -= dt;
-  if (spawnTimer <= 0 && !isVersus()) {
+  if (spawnTimer <= 0 && !isPvp()) {
     const cap = Math.min(18, 5 + Math.floor(wave * 1.5));
     if (enemies.length < cap) {
       const n = Math.random() < 0.12 ? 2 + Math.floor(Math.random() * 2) : 1;   // a veces llegan en grupito
@@ -970,15 +1027,15 @@ function update(dt) {
     }
     spawnTimer = (0.4 + Math.random() * 3.6) * Math.max(0.45, 1 - wave * 0.05);
   }
-  if (isVersus() && spawnTimer < 99) spawnTimer = 99;
+  if (isPvp() && spawnTimer < 99) spawnTimer = 99;
 
   // Balas
   for (const b of bullets) {
     const ox = b.x, oy = b.y;
     b.x += b.vx * dt; b.y += b.vy * dt; b.life -= dt;
     if (segBlocked(ox, oy, b.x, b.y)) { b.life = 0; puff(b.x, b.y, "#a89870", 3); continue; }   // tronco / estructura
-    if (isVersus()) {   // versus: las balas dañan a los demas jugadores
-      for (const f of fighters) if (b.life > 0 && !f.dead && f !== b.owner && Math.hypot(f.x - b.x, f.y - 4 - b.y) < f.r + 3) {
+    if (isPvp()) {   // versus / battle royale: las balas dañan a los demas jugadores (no a tu equipo)
+      for (const f of fighters) if (b.life > 0 && !f.dead && f !== b.owner && !isAlly(f, b.owner) && Math.hypot(f.x - b.x, f.y - 4 - b.y) < f.r + 3) {
         hurtFighter(f, b.dmg * VS_MULT, b.owner); puff(b.x, b.y, "#ff8a8a", 4); b.life = 0;
       }
       continue;
@@ -1096,13 +1153,14 @@ function update(dt) {
   updateFx(dt);
 
   for (const f of fighters) if (f.hp <= 0 && !f.dead) {
-    f.dead = true; f.rt = isVersus() ? VS_RESPAWN : RESPAWN_TIME; f.drone = null; f.bush = null; f.hidden = false;
+    f.dead = true; f.rt = isVersus() ? VS_RESPAWN : isBR() ? 0 : RESPAWN_TIME; f.drone = null; f.bush = null; f.hidden = false;
     if (f === player) mouse.down = false;
     float(f.x, f.y - 40, "Down!", "#ff8080");
-    if (isVersus() && f.lastHitBy && f.lastHitBy !== f) f.lastHitBy.kills = (f.lastHitBy.kills || 0) + 1;
+    if (isPvp() && f.lastHitBy && f.lastHitBy !== f) f.lastHitBy.kills = (f.lastHitBy.kills || 0) + 1;
     f.deaths = (f.deaths || 0) + 1;
   }
-  if (isVersus()) {   // versus: todos reaparecen solos en un punto al azar a los pocos segundos
+  if (isBR()) checkBR();
+  else if (isVersus()) {   // versus: todos reaparecen solos en un punto al azar a los pocos segundos
     for (const f of fighters) if (f.dead) { f.rt -= dt; if (f.rt <= 0) respawnRandom(f); }
   } else {
     if (fighters.every(f => f.dead)) { state = "over"; best = Math.max(best, score); }
@@ -1153,8 +1211,8 @@ function pickTarget(e) {
 
 // ---- Jugador 2: operador de dron ----
 function droneBlast(x, y, owner) {
-  if (isVersus()) for (const f of fighters) {   // en versus el dron daña a los demas jugadores
-    if (f === owner || f.dead) continue;
+  if (isPvp()) for (const f of fighters) {   // en versus / battle royale el dron daña a los demas jugadores
+    if (f === owner || f.dead || isAlly(f, owner)) continue;
     if (Math.hypot(f.x - x, f.y - y) < DRONE_R + f.r) hurtFighter(f, DRONE_DMG * 6, owner);
   }
   for (const e of enemies) {
@@ -1210,7 +1268,7 @@ function opDrone(o, dx, dy, dt) {
   d.t -= dt; d.age += dt; d.rot += dt * 50;
   let boom = d.t <= 0;
   for (const e of enemies) if (Math.hypot(e.x - d.x, e.y - d.y) < e.r + 12) boom = true;   // kamikaze
-  if (isVersus()) for (const f of fighters) if (f !== o && !f.dead && Math.hypot(f.x - d.x, f.y - d.y) < f.r + 12) boom = true;
+  if (isPvp()) for (const f of fighters) if (f !== o && !f.dead && !isAlly(f, o) && Math.hypot(f.x - d.x, f.y - d.y) < f.r + 12) boom = true;
   if (boom) { droneBlast(d.x, d.y, o); o.drone = null; }
 }
 // ---------- Dibujo ----------
@@ -1567,7 +1625,7 @@ function drawHUD() {
     ctx.font = "bold 13px sans-serif"; ctx.fillStyle = "#7ad0ff";
     ctx.fillText("CREATIVE · H = lose " + CREATIVE_HURT + " HP · Esc = change character", W / 2, 21);
   }
-  const M = MISSIONS[mission], freeRun = mission === "free" && !isVersus();
+  const M = MISSIONS[mission], freeRun = mission === "free" && !isPvp();
   if (freeRun) {   // free play: mismo panel, sin limite
     ctx.textAlign = "center"; ctx.textBaseline = "top";
     ctx.fillStyle = "#000a"; ctx.fillRect(W / 2 - 190, 8, 380, 46);
@@ -1586,7 +1644,7 @@ function drawHUD() {
   }
   ctx.textBaseline = "top"; ctx.textAlign = "left"; ctx.fillStyle = "#fff";
   ctx.font = "bold 16px sans-serif";
-  if (!M && !freeRun) ctx.fillText(isVersus() ? "Kills " + (player.kills || 0) + "   Deaths " + (player.deaths || 0) : "Kills " + kills + "   Score " + score, 10, 10);
+  if (!M && !freeRun) ctx.fillText(isBR() ? "Kills " + (player.kills || 0) : isVersus() ? "Kills " + (player.kills || 0) + "   Deaths " + (player.deaths || 0) : "Kills " + kills + "   Score " + score, 10, 10);
   if (player.hidden) { ctx.fillStyle = "#9cff9c"; ctx.fillText("HIDDEN", 10, M || freeRun ? 10 : 32); }
   drawHotbarHUD(player, "left", "#d33", (p2 ? "P1 " : "") + "Health", b1, true);
 }
@@ -1622,7 +1680,7 @@ function drawHotbarHUD(f, side, barCol, label, bnd, numbers) {
   ctx.fillStyle = "#000b"; ctx.fillRect(x0, y0 - 32, total, 22);
   ctx.fillStyle = barCol; ctx.fillRect(x0 + 2, y0 - 30, (total - 4) * Math.max(0, f.hp) / f.maxHp, 18);
   ctx.fillStyle = "#fff"; ctx.font = "bold 13px sans-serif"; ctx.textAlign = "left";
-  ctx.fillText(f.dead ? label + " · DOWN, respawn in " + Math.ceil(f.rt) + "s" : label + " " + Math.max(0, Math.ceil(f.hp)) + " / " + f.maxHp, x0 + 8, y0 - 20);
+  ctx.fillText(f.dead ? label + (isBR() ? " · OUT" : " · DOWN, respawn in " + Math.ceil(f.rt) + "s") : label + " " + Math.max(0, Math.ceil(f.hp)) + " / " + f.maxHp, x0 + 8, y0 - 20);
   // habilidad (texto sobre la vida)
   if (!f.dead) {
     const a = abilityLine(f, keyLabel(bnd.ability), "move keys");
@@ -2082,13 +2140,13 @@ function draw() {
   actors.sort((a, b) => a.y - b.y);
   for (const a of actors) a.draw();
   for (const o of fighters) if (o.healT > 0 && !o.dead) drawHealFx(o);
-  for (const o of fighters) if (o.drone && (o === player || fighterShown(o) || !isVersus())) drawDrone(o.drone);
+  for (const o of fighters) if (o.drone && (o === player || fighterShown(o) || !isPvp())) drawDrone(o.drone);
   for (const o of fighters) if (!o.dead && o.swingT > 0 && meleeNow(o)) {
     ctx.strokeStyle = "rgba(255,255,255," + (0.6 * o.swingT / SWING_TIME) + ")"; ctx.lineWidth = 6;
     ctx.beginPath(); ctx.arc(o.x, o.y - 9, meleeNow(o).range - 12, o.angle - meleeNow(o).arc, o.angle + meleeNow(o).arc); ctx.stroke();
   }
   for (const b of bullets) {
-    if (isVersus() && !anyViewerSees(b.x, b.y + 9)) continue;
+    if (isPvp() && !anyViewerSees(b.x, b.y + 9)) continue;
     ctx.fillStyle = b.color; ctx.beginPath(); ctx.arc(b.x, b.y, 3, 0, 7); ctx.fill();
   }
   for (const b of enemyBullets) {
@@ -2103,15 +2161,16 @@ function draw() {
   ctx.globalAlpha = 1;
   ctx.restore();   // vuelve a coordenadas de pantalla para el HUD
   if (state === "play" || state === "pause" || state === "over" || (online && state !== "menu" && state !== "online" && state !== "lobby")) drawFog();
+  drawZone();
   drawHUD();
   ctx.restore();
   if (state === "play" && !(typeof TouchUI !== "undefined" && TouchUI.on)) drawCrosshair();
 }
 // ¿se dibuja este combatiente? (en versus, los rivales solo si estan dentro de mi circulo de vision y no escondidos)
 function fighterShown(o) {
-  if (!isVersus() || o === player || !RES_ALIVE(player)) return true;
-  if (!viewerSees(player, o.x, o.y)) return false;
-  return !o.hidden || Math.hypot(o.x - player.x, o.y - player.y) < 60;
+  if (!isPvp() || o === player || isAlly(o, player)) return true;
+  if (isVersus() ? !RES_ALIVE(player) : !visionViewers().some(v => v.team === player.team)) return true;   // espectador
+  return visionViewers().some(v => viewerSees(v, o.x, o.y) && (!o.hidden || Math.hypot(o.x - v.x, o.y - v.y) < 60));
 }
 // Niebla: lo que no ve ningun jugador queda oscuro (cada jugador tiene su propio cono)
 const FOG_DIV = 3;   // la niebla se dibuja a 1/3 de resolucion: los bordes de las sombras salen suaves y es mas rapido

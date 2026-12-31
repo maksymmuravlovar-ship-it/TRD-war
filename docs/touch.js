@@ -17,7 +17,15 @@ const TouchUI = (() => {
   document.head.appendChild(css);
   const el = (tag, cls, html) => { const e = document.createElement(tag); e.className = cls; e.innerHTML = html; document.body.appendChild(e); return e; };
   const chooser = el("div", "tOver", `<div>Where are you playing?</div><button data-d="pc">🖥 Computer</button><button data-d="phone">📱 Phone / Tablet</button>`);
-  const rotate = el("div", "tOver", `<div style="font-size:60px">🔄</div><div>Turn your phone sideways</div>`);
+  const rotate = el("div", "tOver", `<div style="font-size:60px">🔄</div><div>Turn your phone sideways</div><button>Tap to rotate</button><div id="tRotHelp" style="display:none;max-width:300px;font-size:16px">It did not rotate. Turn on Auto-rotate in your phone's quick settings, then turn the phone.</div>`);
+  rotate.onclick = async () => {
+    const help = rotate.querySelector("#tRotHelp"), d = document.documentElement;
+    try {   // Android solo deja bloquear la orientacion en pantalla completa o en la app instalada
+      if (!document.fullscreenElement && d.requestFullscreen) await d.requestFullscreen().catch(() => {});
+      await screen.orientation.lock("landscape");
+      help.style.display = "none";
+    } catch (e) { help.style.display = "block"; }
+  };
   const devBtn = el("button", "tSmall", "");
   const codeBtn = el("button", "tSmall", "⌨ Type room code");
   codeBtn.style.bottom = "52px";

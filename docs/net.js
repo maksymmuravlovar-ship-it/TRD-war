@@ -1,11 +1,15 @@
 ﻿"use strict";
-// TRD online: salas de hasta 6 jugadores (cooperativo o versus) con PeerJS (WebRTC).
+// TRD online: salas de hasta 6 jugadores (cooperativo o versus) u 8 (battle royale) con PeerJS (WebRTC).
 // El anfitrion ejecuta toda la partida; los clientes envian su posicion / apuntado / ataque y reciben el estado ~20 veces por segundo.
 // Usa las variables globales de game.js (state, fighters, player, enemies, ...).
 const Net = (() => {
   const PREFIX = "trdwar-";                 // id de sala en el servidor de PeerJS = PREFIX + codigo
-  const COLORS = ["#ffe27a", "#7ad0ff", "#ff8a8a", "#9cff9c", "#d79cff", "#ffa94d"];
-  const MAX_PLAYERS = 6;
+  const COLORS = ["#ffe27a", "#7ad0ff", "#ff8a8a", "#9cff9c", "#d79cff", "#ffa94d", "#ff7ad9", "#e8e8e8"];
+  const MAX_PLAYERS = 8;
+  const maxFor = m => m === "br" ? 8 : 6;
+  const TEAM_NAMES = "ABCDEFGH";
+  const TEAM_COLORS = ["#ff6a6a", "#6ab8ff", "#8cff7a", "#ffd24a", "#d79cff", "#ffa94d", "#ff7ad9", "#e8e8e8"];
+  let brSize = 1;   // jugadores por equipo en battle royale (1 = cada uno solo)
   const emptySlots = () => Array(MAX_PLAYERS).fill(null);
   const SNAP_DT = 0.05, INPUT_DT = 1 / 30;
   const SFX_EVENTS = ["rifle", "silenced", "enemyGun", "shotgun", "hit", "die", "hurt", "boom", "swing", "clang", "reload", "whiz"];
@@ -47,9 +51,26 @@ const Net = (() => {
     else { leave(); state = "menu"; }
   }
 
+  // ---------- equipos (battle royale) ----------
+  const teamCount = () => Math.ceil(8 / brSize);
+  const inTeam = t => slots.filter(s => s && s.tm === t).length;
+  function freeTeam() { for (let t = 0; t < teamCount(); t++) if (inTeam(t) < brSize) return t; return 0; }
+  function setSize(n) {
+    brSize = n;
+    let k = 0;
+    for (const s of slots) if (s) s.tm = Math.floor(k++ / n);
+    broadcastLobby();
+  }
+  // pasar al siguiente equipo con sitio
+  function nextTeam(i) {
+    const s = slots[i]; if (!s || mode !== "br" || brSize < 2) return;
+    for (let k = 1; k < teamCount(); k++) { const t = (s.tm + k) % teamCount(); if (inTeam(t) < brSize) { s.tm = t; break; } }
+    notice = ""; broadcastLobby();
+  }
+
   // ---------- anfitrion ----------
   function host(m) {
-    cleanup(); mode = m; mySel = selected; status = "Creating room...";
+    cleanup(); mode = m; mySel = selected; status = "Creating room..."; notice = "";
     let tries = 0;
     const create = () => {
       code = randCode();
@@ -58,7 +79,7 @@ const Net = (() => {
       peer = p;
       p.on("open", () => {
         status = "";
-        slots = emptySlots(); slots[0] = { id: 0, c: mySel, n: Profile.name, conn: null };
+        slots = emptySlots(); slots[0] = { id: 0, c: mySel, n: Profile.name, conn: null, tm: 0 };
         online = { role: "host", mode, myId: 0 };
         state = "lobby"; broadcastLobby();
       });
@@ -71,15 +92,15 @@ const Net = (() => {
     };
     create();
   }
-  function lobbyMsg() { return { t: "lobby", mode, slots: slots.map(s => s ? { id: s.id, c: s.c, n: s.n } : null) }; }
+  function lobbyMsg() { return { t: "lobby", mode, size: brSize, slots: slots.map(s => s ? { id: s.id, c: s.c, n: s.n, tm: s.tm } : null) }; }
   function broadcastLobby() { lobbyView = lobbyMsg(); sendAll(lobbyView); }
   function onClientConn(conn) {
     conn.on("open", () => {
       if (!online || online.role !== "host") return send(conn, { t: "full" }), setTimeout(() => conn.close(), 300);
       if (state !== "lobby") { send(conn, { t: "started" }); setTimeout(() => conn.close(), 300); return; }
-      const i = slots.findIndex((s, k) => k > 0 && !s);
+      const i = slots.findIndex((s, k) => k > 0 && k < maxFor(mode) && !s);
       if (i < 0) { send(conn, { t: "full" }); setTimeout(() => conn.close(), 300); return; }
-      slots[i] = { id: i, c: "sergiy", conn };
+      slots[i] = { id: i, c: "sergiy", conn, tm: freeTeam() };
       conn.slotId = i;
       send(conn, { t: "welcome", you: i });
       broadcastLobby();
@@ -102,6 +123,7 @@ const Net = (() => {
     const i = conn.slotId; if (i === undefined || !m) return;
     if (m.t === "hello" && state === "lobby") { slots[i].n = Profile.clean(m.n); broadcastLobby(); }
     else if (m.t === "pick" && state === "lobby" && CHAR_STATS[m.c]) { slots[i].c = m.c; broadcastLobby(); }
+    else if (m.t === "team" && state === "lobby") nextTeam(i);
     else if (m.t === "ping") { if (slots[i]) { slots[i].ping = m.p; slots[i].fps = m.f; } send(conn, { t: "pong", s: m.s }); }
     else if (m.t === "i") { const f = fighters.find(o => o.id === i); if (f) f.inp = m; }
     else if (m.t === "iv") { const f = fighters.find(o => o.id === i); if (f) invApply(f, m.k, m.a, m.b); }
@@ -111,6 +133,8 @@ const Net = (() => {
   // empieza la partida (anfitrion)
   function startMatch() {
     if (!online || online.role !== "host") return;
+    if (mode === "br" && new Set(slots.filter(Boolean).map(s => s.tm)).size < 2) { notice = brSize > 1 ? "You need at least 2 teams to start." : "You need at least 2 players to start."; return; }
+    notice = "";
     online = { role: "host", mode, myId: 0 };
     netHost = true; twoPlayer = false; selected = slots[0].c; mission = MISSIONS[mode] ? mode : "free";   // la sala puede ser de una mision
     reset();
@@ -122,15 +146,19 @@ const Net = (() => {
     }
     player.kills = 0; player.deaths = 0;
     if (mode === "versus") for (const f of fighters) respawnRandom(f);   // cada uno en un sitio distinto
+    if (mode === "br") {
+      for (const f of fighters) { f.team = slots[f.id].tm; if (brSize > 1) f.col = TEAM_COLORS[f.team]; }
+      floaters = []; setupBR(); updateCamera();
+    }
     hookSfx();
     overSent = false; snapT = 0; fps = 0; frames = 0; fpsFrom = performance.now();
     for (const s of slots) if (s) { s.ping = null; s.fps = 0; }
     sendAll({
-      t: "start", mode, biome: biomeId, day: daytime ? 1 : 0,
+      t: "start", mode, size: brSize, zn: mode === "br" ? [r(zone.x), r(zone.y), r(zone.r)] : 0, biome: biomeId, day: daytime ? 1 : 0,
       items: world.items.map(it => [it.name, it.x, it.y, it.w, it.h, it.kind]),
       bushes: world.bushes.map(b => [world.items.indexOf(b.it), b.ex, b.ey, b.rx, b.ry]),
       solids: world.solids,
-      fighters: fighters.map(f => ({ id: f.id, c: f.char, x: Math.round(f.x), y: Math.round(f.y) })),
+      fighters: fighters.map(f => ({ id: f.id, c: f.char, tm: f.team, x: Math.round(f.x), y: Math.round(f.y) })),
     });
     state = "play"; lockMouse();
   }
@@ -156,7 +184,7 @@ const Net = (() => {
       b: bullets.map(b => [r(b.x), r(b.y), r(b.vx), r(b.vy)]),
       eb: enemyBullets.map(b => [r(b.x), r(b.y), r(b.vx), r(b.vy)]),
       p: pickups.map(p => [r(p.x), r(p.y), +p.t.toFixed(1), p.kind, p.w, p.ammo]),
-      ev: evq,
+      ev: evq, zn: mode === "br" && zone ? [r(zone.x), r(zone.y), r(zone.r)] : 0,
     };
     evq = [];
     return m;
@@ -164,8 +192,9 @@ const Net = (() => {
   // a cada cliente solo se le mandan los enemigos / balas cercanos a su pantalla (menos datos = menos lag)
   function snapFor(base, f) {
     if (!f) return base;
+    if (mode === "br" && f.dead) f = spectated(f) || f;
     const near = a => Math.abs(a[a.length === 9 ? 1 : 0] - f.x) < 1000 && Math.abs(a[a.length === 9 ? 2 : 1] - f.y) < 650;
-    return Object.assign({}, base, { e: base.e.filter(near), b: base.b.filter(near), eb: base.eb.filter(near) });
+    return Object.assign({}, base, { e: base.e.filter(near), b: base.b.filter(near), eb: base.eb.filter(near), p: base.p.filter(near) });
   }
   function hostTick(dt) {
     frames++;
@@ -180,7 +209,7 @@ const Net = (() => {
     else if (evq.length > 120) evq.length = 120;
     if (state === "over" && !overSent) {
       overSent = true;
-      sendAll({ t: "over", w: missionWon ? 1 : 0, pt: Math.floor(playTime), k: kills, sc: score, f: fighters.map(o => ({ i: o.id, k: o.kills || 0, de: o.deaths || 0 })) });
+      sendAll({ t: "over", wt: winTeam, w: missionWon ? 1 : 0, pt: Math.floor(playTime), k: kills, sc: score, f: fighters.map(o => ({ i: o.id, k: o.kills || 0, de: o.deaths || 0 })) });
     }
   }
 
@@ -212,7 +241,7 @@ const Net = (() => {
     else if (m.t === "pong") ping = Math.round(performance.now() - m.s);
     else if (m.t === "over") {
       for (const a of m.f) { const o = fighters.find(f => f.id === a.i); if (o) { o.kills = a.k; o.deaths = a.de; } }
-      playTime = m.pt; kills = m.k; score = m.sc; missionWon = !!m.w; state = "over"; mouse.down = false;
+      playTime = m.pt; kills = m.k; score = m.sc; missionWon = !!m.w; winTeam = m.wt; state = "over"; mouse.down = false;
     }
   }
   function startClient(m) {
@@ -223,9 +252,11 @@ const Net = (() => {
     world = { items: m.items.map(a => ({ name: a[0], im: getImg(a[0]), x: a[1], y: a[2], w: a[3], h: a[4], kind: a[5] })), solids: m.solids, bushes: [] };
     world.bushes = m.bushes.map(a => { const b = { it: world.items[a[0]], ex: a[1], ey: a[2], rx: a[3], ry: a[4] }; b.it.bush = b; return b; });
     bullets = []; enemyBullets = []; enemies = []; particles = []; pickups = []; floaters = [];
+    brSize = m.size || 1; winTeam = -1; zone = m.zn ? { x: m.zn[0], y: m.zn[1], r: m.zn[2], r0: m.zn[2] } : null;
     fighters = m.fighters.map(a => {
       const f = makeFighter(a.x, a.y, a.c); f.id = a.id; f.name = nameOf(a.id); f.col = COLORS[a.id]; f.kills = 0; f.deaths = 0;
       f.px = a.x; f.py = a.y; f.pa = 0;
+      if (m.mode === "br") { f.team = a.tm; if (brSize > 1) f.col = TEAM_COLORS[a.tm]; }
       if (a.id !== myId) f.remote = true;
       return f;
     });
@@ -238,6 +269,7 @@ const Net = (() => {
   function applySnap(m) {
     if (!online || online.role !== "client" || !player) return;
     playTime = m.pt; kills = m.k; score = m.sc; vsTime = m.vt;
+    if (m.zn && zone) { zone.x = m.zn[0]; zone.y = m.zn[1]; zone.r = m.zn[2]; }
     const ids = new Set();
     for (const a of m.f) {
       const o = fighters.find(f => f.id === a.i); if (!o) continue;
@@ -326,12 +358,15 @@ const Net = (() => {
     hostCoop: { label: "Host room · Co-op", x: 330, y: 108, w: 300, h: 54 },
     hostM1: { label: "Mission 1", x: 330, y: 170, w: 145, h: 54 },
     hostM2: { label: "Mission 2", x: 485, y: 170, w: 145, h: 54 },
-    hostVs: { label: "Host room · Versus", x: 330, y: 232, w: 300, h: 54 },
+    hostVs: { label: "Versus", x: 330, y: 232, w: 145, h: 54 },
+    hostBr: { label: "Battle Royale", x: 485, y: 232, w: 145, h: 54 },
     join: { label: "Join", x: 640, y: 346, w: 120, h: 50 },
     back: { label: "Back", x: 330, y: 500, w: 300, h: 54 },
     leave: { label: "Leave", x: 20, y: 18, w: 120, h: 36 },
   };
   const START_BTN = { label: "START", x: 330, y: 545, w: 300, h: 50 };
+  const SIZE_BTNS = [1, 2, 3, 4].map((n, i) => ({ n, label: n === 1 ? "Solo" : "Teams of " + n, x: 250 + i * 128, y: 200, w: 120, h: 28 }));
+  const TEAM_BTN = { label: "Change my team", x: 780, y: 200, w: 160, h: 28 };
   const CODE_BOX = { x: 330, y: 346, w: 300, h: 50 };
   function bg() {
     ctx.fillStyle = "#0a1208"; ctx.fillRect(-OFFX, 0, RW, H);
@@ -347,8 +382,8 @@ const Net = (() => {
   function drawOnline() {
     bg();
     text("ONLINE", W / 2, 70, "bold 54px Impact, sans-serif", "#3ddc55");
-    drawButton(BTN.hostCoop, 22); drawButton(BTN.hostM1, 22); drawButton(BTN.hostM2, 22); drawButton(BTN.hostVs, 22);
-    text("up to 6 players · co-op, Mission 1 (day), Mission 2 (night), or versus", W / 2, 304, "14px sans-serif", "#bbb");
+    drawButton(BTN.hostCoop, 22); drawButton(BTN.hostM1, 22); drawButton(BTN.hostM2, 22); drawButton(BTN.hostVs, 22); drawButton(BTN.hostBr, 18);
+    text("up to 6 players (Battle Royale: 8, solo or teams of 2, 3, 4)", W / 2, 304, "14px sans-serif", "#bbb");
     text("— or join a friend's room —", W / 2, 328, "bold 16px sans-serif", "#ffe27a");
     ctx.fillStyle = "#1b2a1b"; rr(CODE_BOX.x, CODE_BOX.y, CODE_BOX.w, CODE_BOX.h, 10); ctx.fill();
     ctx.strokeStyle = "#ffe27a"; ctx.lineWidth = 3; rr(CODE_BOX.x, CODE_BOX.y, CODE_BOX.w, CODE_BOX.h, 10); ctx.stroke();
@@ -364,18 +399,27 @@ const Net = (() => {
     const isHost = online && online.role === "host";
     drawButton(BTN.leave, 16);
     text("ROOM " + (isHost ? code : "(connected)"), W / 2, 40, "bold 40px Impact, sans-serif", "#3ddc55");
-    text((lobbyView.mode === "versus" ? "VERSUS · free-for-all, 3 min, most kills wins" : MISSIONS[lobbyView.mode] ? "MISSION " + MISSIONS[lobbyView.mode].n + ": kill " + MISSIONS[lobbyView.mode].kills + " Russians and survive " + MISSIONS[lobbyView.mode].time / 60 + " minutes, together" : "CO-OP · survive together against the Z soldiers") + (isHost ? "  ·  give the code to your friends" : ""), W / 2, 82, "bold 15px sans-serif", "#ffe27a");
-    for (let i = 0; i < MAX_PLAYERS; i++) {
-      const s = lobbyView.slots[i], x = 14 + i * 157, y = 108, w = 147, h = 86;
+    const br = lobbyView.mode === "br";
+    text((br ? "BATTLE ROYALE · one life, the last " + (lobbyView.size > 1 ? "team" : "player") + " standing wins" : lobbyView.mode === "versus" ? "VERSUS · free-for-all, 3 min, most kills wins" : MISSIONS[lobbyView.mode] ? "MISSION " + MISSIONS[lobbyView.mode].n + ": kill " + MISSIONS[lobbyView.mode].kills + " Russians and survive " + MISSIONS[lobbyView.mode].time / 60 + " minutes, together" : "CO-OP · survive together against the Z soldiers") + (isHost ? "  ·  give the code to your friends" : ""), W / 2, 82, "bold 15px sans-serif", "#ffe27a");
+    const count = maxFor(lobbyView.mode), step = 942 / count;
+    for (let i = 0; i < count; i++) {
+      const s = lobbyView.slots[i], x = 14 + i * step, y = 108, w = step - 10, h = 86, teams = br && lobbyView.size > 1;
       ctx.fillStyle = s ? "#1f3a1f" : "#141c14"; rr(x, y, w, h, 12); ctx.fill();
-      ctx.strokeStyle = s ? COLORS[i] : "#2a3a2a"; ctx.lineWidth = 3; rr(x, y, w, h, 12); ctx.stroke();
+      ctx.strokeStyle = s ? (teams ? TEAM_COLORS[s.tm] : COLORS[i]) : "#2a3a2a"; ctx.lineWidth = 3; rr(x, y, w, h, 12); ctx.stroke();
       if (s) {
-        text(nameOf(i), x + w / 2, y + 22, "bold 15px sans-serif", COLORS[i]);
-        text(CHAR_NAMES[s.c] || s.c, x + w / 2, y + 46, "13px sans-serif", "#ddd");
-        text([i === myId ? "you" : "", i === 0 ? "host" : ""].filter(Boolean).join(" · "), x + w / 2, y + 68, "12px sans-serif", "#9ab");
+        text(nameOf(i), x + w / 2, y + 22, "bold " + (br ? 13 : 15) + "px sans-serif", COLORS[i]);
+        text(CHAR_NAMES[s.c] || s.c, x + w / 2, y + 44, (br ? 11 : 13) + "px sans-serif", "#ddd");
+        if (teams) text("TEAM " + TEAM_NAMES[s.tm], x + w / 2, y + 60, "bold 12px sans-serif", TEAM_COLORS[s.tm]);
+        text([i === myId ? "you" : "", i === 0 ? "host" : ""].filter(Boolean).join(" · "), x + w / 2, y + 75, "11px sans-serif", "#9ab");
       } else text("waiting...", x + w / 2, y + h / 2, "13px sans-serif", "#556");
     }
     text("Pick your soldier", 25, 214, "bold 16px sans-serif", "#cfd8c4", "left");
+    if (br) {
+      if (isHost) for (const b of SIZE_BTNS) { drawButton(b, 14); if (b.n === lobbyView.size) { ctx.strokeStyle = "#ffe27a"; ctx.lineWidth = 4; rr(b.x, b.y, b.w, b.h, 10); ctx.stroke(); } }
+      else text(lobbyView.size > 1 ? "Teams of " + lobbyView.size : "Solo", W / 2, 214, "bold 16px sans-serif", "#ffe27a");
+      if (lobbyView.size > 1) drawButton(TEAM_BTN, 14);
+    }
+    if (notice) text(notice, W / 2, 522, "bold 16px sans-serif", "#ff9c9c");
     layoutCards(false);
     CARDS.forEach(c => { c.y = 232; c.h = 270; });
     drawCardSet(CARDS, mySel);
@@ -390,10 +434,16 @@ const Net = (() => {
       else if (inRect(BTN.hostM1)) host("m1");
       else if (inRect(BTN.hostM2)) host("m2");
       else if (inRect(BTN.hostVs)) host("versus");
+      else if (inRect(BTN.hostBr)) host("br");
       else if (inRect(BTN.join)) join(typed);
       else if (inRect(BTN.back)) back();
     } else if (state === "lobby") {
       if (inRect(BTN.leave)) { back(); return; }
+      if (lobbyView.mode === "br") {
+        const b = SIZE_BTNS.find(inRect);
+        if (b && online.role === "host") { notice = ""; setSize(b.n); return; }
+        if (lobbyView.size > 1 && inRect(TEAM_BTN)) { if (online.role === "host") nextTeam(0); else send(hostConn, { t: "team" }); return; }
+      }
       const c = CARDS.find(inRect);
       if (c) {
         mySel = c.id;
@@ -418,7 +468,10 @@ const Net = (() => {
       const others = slots.filter(s => s && s.conn);
       const line = others.map(s => nameOf(s.id) + ": " + ms(s.ping) + (s.fps ? " · " + s.fps + " fps" : ""));
       const all = ["you: " + fps + " fps", ...line], color = bad(0, fps) || others.some(s => bad(s.ping, s.fps)) ? "#ff9c9c" : "#cfd8c4";
-      for (let i = 0; i < all.length; i += 3) text(all.slice(i, i + 3).join("   |   "), W / 2, 52 + (i / 3) * 15, "12px sans-serif", color);
+      if (online.mode === "br" && others.length > 2) {   // muchos jugadores: una sola linea con el que peor va
+        const worst = others.slice().sort((a, b) => (b.ping || 0) - (a.ping || 0))[0];
+        text("you: " + fps + " fps   |   worst ping: " + nameOf(worst.id) + " " + ms(worst.ping), W / 2, 58, "12px sans-serif", color);
+      } else for (let i = 0; i < all.length; i += 3) text(all.slice(i, i + 3).join("   |   "), W / 2, 52 + (i / 3) * 15, "12px sans-serif", color);
     }
     if (online.mode === "versus") {
       const t = Math.max(0, Math.ceil(vsTime));
@@ -426,17 +479,36 @@ const Net = (() => {
       const rows = fighters.slice().sort((a, b) => (b.kills || 0) - (a.kills || 0));
       rows.forEach((o, i) => text(o.name + (o === player ? " (you)" : "") + "  " + (o.kills || 0) + " kills", W - 12, 20 + i * 18, "bold 14px sans-serif", o.col || "#fff", "right"));
     } else {
-      fighters.filter(o => o !== player).forEach((o, i) => {
+      const br = online.mode === "br";
+      if (br) brHUD();
+      fighters.filter(o => o !== player && (!br || o.team === player.team)).forEach((o, i) => {
         const x = W - 190, y = 12 + i * 30;
         ctx.fillStyle = "#000a"; ctx.fillRect(x - 2, y, 182, 24);
         ctx.fillStyle = o.col || "#7ad0ff"; ctx.fillRect(x, y + 2, 178 * Math.max(0, o.hp) / o.maxHp, 20);
-        text(o.name + " " + (CHAR_NAMES[o.char] || "") + (o.dead ? " · DOWN " + Math.ceil(o.rt || 0) + "s" : ""), x + 4, y + 13, "bold 12px sans-serif", "#000", "left");
+        text(o.name + " " + (CHAR_NAMES[o.char] || "") + (o.dead ? (br ? " · OUT" : " · DOWN " + Math.ceil(o.rt || 0) + "s") : ""), x + 4, y + 13, "bold 12px sans-serif", "#000", "left");
       });
     }
     ctx.textAlign = "left";
   }
+  function brHUD() {
+    const alive = fighters.filter(o => !o.dead), teams = new Set(alive.map(o => o.team)).size;
+    text("ALIVE " + alive.length + (brSize > 1 ? "  ·  TEAMS " + teams : ""), W / 2, 18, "bold 22px sans-serif", "#fff");
+    const left = Math.ceil(ZONE_WAIT - playTime);
+    const out = zone && !player.dead && Math.hypot(player.x - zone.x, player.y - zone.y) > zone.r;
+    text(out ? "OUTSIDE THE ZONE - GET BACK IN!" : left > 0 ? "Zone closes in " + left + "s" : "The zone is closing", W / 2, 41, "bold 14px sans-serif", out ? "#ff5a5a" : "#ffe27a");
+    if (player.dead) text("YOU ARE OUT · spectating", W / 2, 100, "bold 22px sans-serif", "#ff9c9c");
+  }
+  function drawBrOver() {
+    const teams = brSize > 1, winners = fighters.filter(o => o.team === winTeam), mine = player && player.team === winTeam;
+    text(winTeam < 0 ? "DRAW" : mine ? "VICTORY!" : "DEFEAT", W / 2, 80, "bold 60px sans-serif", winTeam < 0 ? "#ffe27a" : mine ? "#3ddc55" : "#ff5a5a");
+    if (winners.length) text("Winner: " + (teams ? "TEAM " + TEAM_NAMES[winTeam] : winners[0].name), W / 2, 140, "bold 28px sans-serif", winners[0].col || "#fff");
+    const rows = fighters.slice().sort((a, b) => (b.team === winTeam) - (a.team === winTeam) || (b.kills || 0) - (a.kills || 0));
+    rows.forEach((o, i) => text((teams ? TEAM_NAMES[o.team] + " · " : "") + o.name + (o === player ? " (you)" : "") + " · " + (CHAR_NAMES[o.char] || "") + "  ·  " + (o.kills || 0) + " kills", W / 2, 190 + i * 28, "bold 19px sans-serif", o.col || "#fff"));
+    drawExitBtn();
+  }
   function drawOver() {
     ctx.fillStyle = "#000c"; ctx.fillRect(-OFFX, 0, RW, H);
+    if (online.mode === "br") return drawBrOver();
     const vs = online.mode === "versus";
     const rows = fighters.slice().sort((a, b) => (b.kills || 0) - (a.kills || 0));
     if (MISSIONS[online.mode]) text(missionWon ? "YOU WON" : "YOU DIED", W / 2, 90, "bold 60px sans-serif", missionWon ? "#3ddc55" : "#ff5a5a");
