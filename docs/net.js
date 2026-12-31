@@ -127,6 +127,7 @@ const Net = (() => {
     else if (m.t === "ping") { if (slots[i]) { slots[i].ping = m.p; slots[i].fps = m.f; } send(conn, { t: "pong", s: m.s }); }
     else if (m.t === "i") { const f = fighters.find(o => o.id === i); if (f) f.inp = m; }
     else if (m.t === "iv") { const f = fighters.find(o => o.id === i); if (f) invApply(f, m.k, m.a, m.b); }
+    else if (m.t === "ch") { const f = fighters.find(o => o.id === i); if (f && state !== "lobby") changeChar(f, m.c); }
     else if (m.t === "sp") { const f = fighters.find(o => o.id === i); if (f && !f.dead) special(f); }
   }
 
@@ -182,12 +183,13 @@ const Net = (() => {
       f: fighters.map(o => ({
         i: o.id, x: r(o.x), y: r(o.y), a: +o.angle.toFixed(2), hp: Math.ceil(o.hp), mh: o.maxHp, d: o.dead ? 1 : 0, h: o.hurt > 0 ? 1 : 0,
         mv: o.moving ? 1 : 0, sw: o.swingT > 0 ? +o.swingT.toFixed(2) : 0, c: o.char, wi: o.weaponIdx, am: o.ammo, dn: o.drones, fs: o.fists ? 1 : 0, hg: o.hasGun ? 1 : 0, rl: o.reloadT > 0 ? 1 : 0,
-        cd: +o.cd.toFixed(1), dr: o.drone ? [r(o.drone.x), r(o.drone.y), +o.drone.t.toFixed(1), +o.drone.age.toFixed(1)] : 0,
-        rt: Math.ceil(o.rt || 0), k: o.kills || 0, de: o.deaths || 0, ht: +(o.healT || 0).toFixed(1), hi: o.healIt || 0, iv: o.inv.map(x => x === "medkit" ? "m" : x === "drone" ? "d" : x === "bomb" ? "b" : x === "snickers" ? "s" : x === "apple" ? "a" : isAmmo(x) ? x.slice(4) : "-").join(""),
+        cd: +o.cd.toFixed(1), dr: o.drone ? [r(o.drone.x), r(o.drone.y), +o.drone.t.toFixed(1), +o.drone.age.toFixed(1), o.drone.hp] : 0,
+        rt: Math.ceil(o.rt || 0), k: o.kills || 0, de: o.deaths || 0, ht: +(o.healT || 0).toFixed(1), hi: o.healIt || 0, iv: o.inv.map(x => x === "medkit" ? "m" : x === "drone" ? "d" : x === "bomb" ? "b" : x === "fpv" ? "f" : x === "snickers" ? "s" : x === "apple" ? "a" : isAmmo(x) ? x.slice(4) : "-").join(""),
       })),
       e: enemies.map(e => [e.id, r(e.x), r(e.y), e.type, Math.ceil(e.hp), e.maxHp, e.moving === false ? 0 : 1, e.hit > 0 ? 1 : 0, e.tgt ? e.tgt.id : -1]),
       b: bullets.map(b => [r(b.x), r(b.y), r(b.vx), r(b.vy)]),
       eb: enemyBullets.map(b => [r(b.x), r(b.y), r(b.vx), r(b.vy)]),
+      ed: edrones.map(d => [r(d.x), r(d.y), d.hp, +d.age.toFixed(1), d.id]),
       p: pickups.map(p => [r(p.x), r(p.y), +p.t.toFixed(1), p.kind, p.w, p.ammo]),
       cs: mode === "cs" ? CS.snap() : 0, ev: evq, zn: mode === "br" && zone ? [r(zone.x), r(zone.y), r(zone.r)] : 0,
     };
@@ -256,7 +258,7 @@ const Net = (() => {
     groundCv = biome.gen ? makeGroundCanvas(biome.gen) : grassImg; medkitImg = getImg(biome.med); biomeBanner = 3;
     world = { items: m.items.map(a => ({ name: a[0], im: getImg(a[0]), x: a[1], y: a[2], w: a[3], h: a[4], kind: a[5] })), solids: m.solids, bushes: [] };
     world.bushes = m.bushes.map(a => { const b = { it: world.items[a[0]], ex: a[1], ey: a[2], rx: a[3], ry: a[4] }; b.it.bush = b; return b; });
-    bullets = []; enemyBullets = []; enemies = []; particles = []; pickups = []; floaters = [];
+    bullets = []; enemyBullets = []; enemies = []; particles = []; pickups = []; floaters = []; edrones = [];
     brSize = m.size || 1; winTeam = -1; zone = m.zn ? { x: m.zn[0], y: m.zn[1], r: m.zn[2], r0: m.zn[2] } : null;
     fighters = m.fighters.map(a => {
       const f = makeFighter(a.x, a.y, a.c); f.id = a.id; f.name = nameOf(a.id); f.col = COLORS[a.id]; f.kills = 0; f.deaths = 0;
@@ -288,8 +290,8 @@ const Net = (() => {
       o.cd = a.cd; o.rt = a.rt; o.kills = a.k; o.deaths = a.de; o.speed = (CHAR_STATS[a.c] || CHAR_STATS.sergiy).speed;
       if (o.char !== a.c) o.char = a.c;
       o.healT = a.ht || 0; o.healIt = a.hi || "medkit";
-      if (a.iv) o.inv = Array.from(a.iv, c => c === "m" ? "medkit" : c === "d" ? "drone" : c === "b" ? "bomb" : c === "s" ? "snickers" : c === "a" ? "apple" : c >= "0" && c <= "3" ? "ammo" + c : null);
-      o.drone = a.dr ? { x: a.dr[0], y: a.dr[1], t: a.dr[2], age: a.dr[3], rot: (o.drone ? o.drone.rot : 0) + 20 } : null;
+      if (a.iv) o.inv = Array.from(a.iv, c => c === "m" ? "medkit" : c === "d" ? "drone" : c === "b" ? "bomb" : c === "f" ? "fpv" : c === "s" ? "snickers" : c === "a" ? "apple" : c >= "0" && c <= "3" ? "ammo" + c : null);
+      o.drone = a.dr ? { x: a.dr[0], y: a.dr[1], t: a.dr[2], age: a.dr[3], hp: a.dr[4], rot: (o.drone ? o.drone.rot : 0) + 20 } : null;
       if (o === player) {
         if (newRound || CS.frozen() || o.dead || wasDead || Math.hypot(a.x - o.x, a.y - o.y) > 250) { o.x = a.x; o.y = a.y; }   // al reaparecer o si hay mucha diferencia, se acepta la posicion del anfitrion
       } else { o.px = a.x; o.py = a.y; o.pa = a.a; o.moving = !!a.mv; if (newRound || o.dead || wasDead) { o.x = a.x; o.y = a.y; } }
@@ -304,6 +306,7 @@ const Net = (() => {
       return e;
     });
     bullets = m.b.map(a => ({ x: a[0], y: a[1], vx: a[2], vy: a[3], color: "#ffd24a" }));
+    edrones = (m.ed || []).map(a => ({ x: a[0], y: a[1], hp: a[2], age: a[3], id: a[4], owner: 0, rot: a[3] * 50 }));
     enemyBullets = m.eb.map(a => ({ x: a[0], y: a[1], vx: a[2], vy: a[3] }));
     pickups = m.p.map(a => ({ x: a[0], y: a[1], t: a[2], kind: a[3], w: a[4], ammo: a[5] }));
     for (const ev of m.ev) {   // efectos (particulas, textos, sonidos) que ocurrieron en el anfitrion
@@ -354,6 +357,10 @@ const Net = (() => {
     Sfx.tick(dt);
     updateFx(dt);
     computeVis();
+  }
+  function change(id) {
+    if (!online) return;
+    if (online.role === "host") changeChar(player, id); else send(hostConn, { t: "ch", c: id });
   }
   // habilidad (dron / medkit)
   function ability() {
@@ -553,6 +560,6 @@ const Net = (() => {
   function drawNotice() { if (notice) text(notice, W / 2, H - 40, "bold 16px sans-serif", "#ff9c9c"); }
   function clearNotice() { notice = ""; }
 
-  return { open, leave, back, click, key, drawScreen, drawHUD, drawOver, drawNotice, clearNotice, hostTick, clientUpdate, ability, invMsg: m => send(hostConn, m) };
+  return { open, leave, back, click, key, drawScreen, drawHUD, drawOver, drawNotice, clearNotice, hostTick, clientUpdate, ability, change, invMsg: m => send(hostConn, m) };
 })();
 

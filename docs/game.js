@@ -77,7 +77,7 @@ const INV_THEMES = [
   { name: "Gray", frame: "#c4c4c4", panel: "#8c8c8c", slot: "#6a6a6a", line: "#dcdcdc" },
 ];
 const themeOf = () => INV_THEMES[settings.invTheme] || INV_THEMES[0];
-const ITEM_NAMES = { medkit: "Medkit (+" + MED_HEAL + " HP over " + MED_TIME + "s)", drone: "Kamikaze drone (locked)", snickers: "Snickers (+12 HP)", apple: "Apple (+8 HP)", ammo0: "AK-47 magazine", ammo1: "Pistol magazine", ammo2: "MP5-SD magazine", ammo3: "Shotgun shells", bomb: "Bomb (hold the pick-up key on site A or B to plant)" };
+const ITEM_NAMES = { medkit: "Medkit (+" + MED_HEAL + " HP over " + MED_TIME + "s)", drone: "Kamikaze drone (locked)", snickers: "Snickers (+12 HP)", apple: "Apple (+8 HP)", ammo0: "AK-47 magazine", ammo1: "Pistol magazine", ammo2: "MP5-SD magazine", ammo3: "Shotgun shells", fpv: "Drone (use it, then the ability key detonates)", bomb: "Bomb (hold the pick-up key on site A or B to plant)" };
 function invNew(char) { const a = new Array(INV_SIZE).fill(null); if (char === "operator") a[0] = "drone"; return a; }
 function invStart(char) {
   const a = invNew(char);
@@ -109,6 +109,7 @@ function invDropItem(f, it) {
     pickups.push({ kind: "ammo", w: +it.slice(4), x: f.x, y: f.y + 16, t: 60, noPick: f, noT: 1.5 });
     float(f.x, f.y - 45, "Ammo dropped", "#ffd27a"); return;
   }
+  if (it === "fpv") { pickups.push({ kind: "drone", x: f.x, y: f.y + 16, t: 60, noPick: f, noT: 1.5 }); float(f.x, f.y - 45, "Drone dropped", "#ffd27a"); return; }
   if (it !== "medkit" && !FOOD[it]) return;
   pickups.push({ kind: it === "medkit" ? "med" : it, x: f.x, y: f.y + 16, t: 60, noPick: f, noT: 1.5 });
   float(f.x, f.y - 45, (FOOD[it] ? FOOD[it].name : "Medkit") + " dropped", "#ff8080");
@@ -124,7 +125,7 @@ function invDo(f, kind, a, b) {
 }
 function invApply(f, kind, a, b) {
   if (!f || f.dead) return;
-  if (kind === "use") { if (a >= 0 && f.inv[a] === "drone") special(f); else useMedkit(f, a); }
+  if (kind === "use") { if (a >= 0 && f.inv[a] === "drone") special(f); else if (a >= 0 && f.inv[a] === "fpv") useFpv(f, a); else useMedkit(f, a); }
   else if (kind === "swap") invSwap(f, a, b);
   else if (kind === "drop") invDrop(f, a);
   else if (kind === "pick") pickupNear(f);
@@ -143,6 +144,7 @@ function nearestPickup(f) {
 function pickupName(p) {
   if (p.kind === "gun") return WEAPONS[p.w].name;
   if (p.kind === "ammo") return WEAPONS[p.w].name + " ammo";
+  if (p.kind === "drone") return "Drone";
   return FOOD[p.kind] ? FOOD[p.kind].name : "Medkit";
 }
 function pickupNear(f) {
@@ -151,6 +153,11 @@ function pickupNear(f) {
   if (!p) return;
   const say = (t, c) => float(f.x, f.y - 45, t, c || "#ffe27a");
   if (p.kind === "gun") takeGun(f, p, say);
+  else if (p.kind === "drone") {
+    if (f.char === "operator") { f.drones++; p.t = 0; say("+1 drone", "#7dff8a"); }
+    else if (invAdd(f, "fpv")) { p.t = 0; say("+1 drone", "#7dff8a"); }
+    else say("Inventory full", "#ffd27a");
+  }
   else if (p.kind === "ammo") {
     if (addAmmo(f, p.w)) { p.t = 0; say("+1 " + WEAPONS[p.w].name + " mag"); }
     else say("Inventory full", "#ffd27a");
@@ -177,6 +184,7 @@ function takeGun(f, p, say) {
 function dropLoot(e) {
   const add = (o, dx, dy) => { const p = Object.assign({ x: e.x + dx, y: e.y + dy, t: 25 }, o); resolveSolids(p, 14); pickups.push(p); };
   const w = e.type === "rifle" ? 0 : e.type === "shotgun" ? 3 : e.type === "mp5" ? 2 : -1;   // solo los armados dejan arma y municion
+  if (e.type === "pilot") add({ kind: "drone" }, 0, 8);
   if (w >= 0) { add({ kind: "gun", w, ammo: MAG_BY_WEAPON[w] }, -22, 0); add({ kind: "ammo", w }, 22, 6); }
   if (Math.random() < 0.25) add({ kind: Math.random() < 0.5 ? "snickers" : "apple" }, 0, 24);
   // en 2 jugadores los botiquines los pone el medico (salvo en la Mision 1)
@@ -728,7 +736,7 @@ function reset() {
   player.id = 0; if (p2) p2.id = 1;
   fighters = [player, p2].filter(Boolean);
   vsTime = VS_TIME; evq = [];
-  bullets = []; enemyBullets = []; enemies = []; particles = []; pickups = []; floaters = [];
+  bullets = []; enemyBullets = []; enemies = []; particles = []; pickups = []; floaters = []; edrones = [];
   buildWorld();
   wave = 1; playTime = 0; kills = 0; score = 0; missionWon = false;
   spawnTimer = 1.5;
@@ -747,7 +755,7 @@ function setupCreative() {
   world.bushes = world.bushes.filter(b => !clear(b.it.x, b.it.y));
   world.solids = world.solids.filter(o => o.circle ? !clear(o.cx, o.cy) : !clear((o.x0 + o.x1) / 2, o.y1));
   // un enemigo de cada tipo, delante y quietos
-  dummies = ["grunt", "runner", "tank", "rifle", "shotgun", "mp5"].map((type, i) => ({ type, x: cx + 230, y: cy - 170 + i * 68, ref: null, wait: 0 }));
+  dummies = ["grunt", "runner", "tank", "rifle", "shotgun", "mp5", "pilot"].map((type, i) => ({ type, x: cx + 230, y: cy - 200 + i * 66, ref: null, wait: 0 }));
   // todas las armas, su municion, comida y botiquin en el suelo
   const at = (dx, dy, o) => ({ spec: Object.assign({ x: cx + dx, y: cy + dy, t: 1e9 }, o), ref: null, wait: 0 });
   station = [];
@@ -755,7 +763,7 @@ function setupCreative() {
     station.push(at(-220, -130 + i * 62, { kind: "gun", w, ammo: MAG_BY_WEAPON[w] }));
     station.push(at(-150, -130 + i * 62, { kind: "ammo", w }));
   });
-  ["snickers", "apple", "med"].forEach((kind, i) => station.push(at(-70 + i * 70, 140, { kind })));
+  ["snickers", "apple", "med", "drone"].forEach((kind, i) => station.push(at(-70 + i * 70, 140, { kind })));
   for (const f of fighters) f.hp = Math.round(f.maxHp / 2);   // a media vida para poder probar la comida
   updateCreative(0);
 }
@@ -798,14 +806,15 @@ function spawnEnemy() {
   else if (wave >= 3 && roll < 0.20) type = "runner";
   else if (wave >= 2 && roll < 0.38) type = "shotgun";
   else if (roll < (wave === 1 ? 0.35 : 0.58)) type = wave >= 2 && Math.random() < 0.35 ? "mp5" : "rifle";
+  if (wave >= 2 && Math.random() < 0.12 && enemies.filter(e => e.type === "pilot").length < 2) type = "pilot";
   const base = 2 + Math.floor(wave / 3);
   const hp = type === "tank" ? 8 + wave : type === "runner" ? 1 + Math.floor(wave / 4) : type === "shotgun" ? base + 1 : base;
   enemies.push({
     id: enemyIdSeq++, x, y, type, hp, maxHp: hp, cd: 0, hit: 0,
     r: type === "tank" ? 19 : 13,
-    speed: type === "tank" ? 55 : type === "runner" ? 150 + wave * 3 : type === "rifle" ? 60 : type === "shotgun" ? 75 : type === "mp5" ? 80 : 70 + wave * 4,
+    speed: type === "tank" ? 55 : type === "runner" ? 150 + wave * 3 : type === "rifle" ? 60 : type === "shotgun" ? 75 : type === "mp5" ? 80 : type === "pilot" ? 60 : 70 + wave * 4,
     dmg: type === "tank" ? 18 : 10,
-    keep: type === "rifle" ? 260 : type === "shotgun" ? 120 : type === "mp5" ? 200 : 0,   // distancia a la que se detiene para disparar
+    keep: type === "rifle" ? 260 : type === "shotgun" ? 120 : type === "mp5" ? 200 : type === "pilot" ? 340 : 0,   // distancia a la que se detiene para disparar
     fireCd: 0.8 + Math.random() * 1.5, vis: false,
   });
   // no saben donde estas: empiezan deambulando y solo van a por ti si te ven en su campo de vision
@@ -887,6 +896,9 @@ function swingShovel(o) {
     f.x += Math.cos(o.angle) * M.kb; f.y += Math.sin(o.angle) * M.kb; resolveSolids(f, 9);
     puff(f.x, f.y, "#cfcfcf", 6);
   }
+  const reach = d => { if (!droneHit(d, px, py, RANGE)) return false; let a = Math.atan2(d.y - 14 - py, d.x - px) - o.angle; return Math.abs(Math.atan2(Math.sin(a), Math.cos(a))) <= M.arc; };
+  for (const d of edrones) if (reach(d)) damageEnemyDrone(d, M.dmg);
+  if (isPvp()) for (const f of fighters) if (f !== o && f.drone && !isAlly(f, o) && reach(f.drone)) damageDrone(f, M.dmg);
   Sfx.swing(); if (hitAny) Sfx.hit();
   if (M.block && isPvp()) for (const b of bullets) {   // la pala tambien desvia balas de otros jugadores
     if (b.owner === o || isAlly(b.owner, o) || Math.hypot(b.x - px, b.y - py) > RANGE) continue;
@@ -1059,6 +1071,7 @@ function update(dt) {
       }
     }
   }
+  updateDrones(dt);
   bullets = bullets.filter(b => b.life > 0 && b.x > -20 && b.x < WW + 20 && b.y > -20 && b.y < WH + 20);
 
   // Enemigos
@@ -1103,7 +1116,15 @@ function update(dt) {
       e.walk = (e.walk || 0) + dt * e.speed * 0.09;
     }
     e.cd -= dt; e.hit = Math.max(0, e.hit - dt);
-    if (e.keep) {
+    if (e.type === "pilot" && !e.dummy) {   // no dispara: lanza un dron kamikaze cuando te ve
+      e.fireCd -= dt;
+      const busy = edrones.some(d => d.owner === e.id);
+      if (busy) e.fireCd = EDRONE_CD;
+      else if (e.fireCd <= 0 && sees && dReal < 460) {
+        edrones.push({ id: enemyIdSeq++, owner: e.id, x: e.x, y: e.y, vx: 0, vy: 0, t: EDRONE_LIFE, age: 0, rot: 0, hp: DRONE_HP });
+        float(e.x, e.y - 40, "Дрон!", "#ff9c9c"); Sfx.swing();
+      }
+    } else if (e.keep) {
       e.fireCd -= dt;
       const onScreen = Math.abs(e.x - T.x) < W / 2 && Math.abs(e.y - T.y) < H / 2;   // solo disparan dentro de la pantalla de su objetivo
       if (e.fireCd <= 0 && sees && onScreen && dReal < e.keep + 160 && !segBlocked(e.x, e.y - 9, T.x, T.y - 9)) {
@@ -1138,7 +1159,7 @@ function update(dt) {
   }
   // Muertes
   for (const e of enemies) if (e.hp <= 0) {
-    kills++; score += e.type === "tank" ? 50 : e.type === "shotgun" ? 25 : e.type === "rifle" || e.type === "mp5" ? 20 : e.type === "runner" ? 15 : 10;
+    kills++; score += e.type === "tank" ? 50 : e.type === "shotgun" ? 25 : e.type === "rifle" || e.type === "mp5" ? 20 : e.type === "runner" ? 15 : e.type === "pilot" ? 30 : 10;
     puff(e.x, e.y, "#9aa38a", 14); Sfx.die();
     if (kills % 10 === 0) float(e.x, e.y - 20, "не надо!", "#7dff7d");
     else float(e.x, e.y - 30, pickLine(DEATH_LINES), "#ffd9a0");
@@ -1224,6 +1245,7 @@ function droneBlast(x, y, owner) {
     if (f === owner || f.dead || isAlly(f, owner)) continue;
     if (Math.hypot(f.x - x, f.y - y) < DRONE_R + f.r) hurtFighter(f, DRONE_DMG * 6, owner);
   }
+  for (const e of edrones) if (Math.hypot(e.x - x, e.y - y) < DRONE_R) damageEnemyDrone(e, DRONE_DMG);
   for (const e of enemies) {
     const d = Math.hypot(e.x - x, e.y - y);
     if (d > DRONE_R + e.r) continue;
@@ -1248,7 +1270,8 @@ const useTime = it => FOOD[it] ? EAT_TIME : MED_TIME;
 // Habilidad especial: dron (operador) o medkit (medico)
 function special(o) {
   if ((state !== "play" && !online) || o.dead || (typeof CS !== "undefined" && CS.frozen())) return;
-  if (o.char === "operator") opSpace(o);
+  if (o.drone && o.char !== "operator") opSpace(o);   // detonar un dron recogido
+  else if (o.char === "operator") opSpace(o);
   else if (o.char === "medic") {   // soltar un botiquin del inventario para que otro jugador lo recoja
     const i = o.inv.indexOf("medkit");
     if (i >= 0) invDrop(o, i);
@@ -1262,9 +1285,71 @@ function opSpace(o) {
   else if (o.cd <= 0 && o.drones <= 0) { o.cd = 1; float(o.x, o.y - 45, "No drones left", "#ffd27a"); }
   else if (o.cd <= 0) {
     o.drones--;
-    o.drone = { x: o.x, y: o.y, vx: 0, vy: 0, t: DRONE_LIFE, age: 0, rot: 0 };
+    o.drone = newDrone(o);
     o.cd = DRONE_CD; Sfx.swing(); float(o.x, o.y - 45, "Drone away!", "#9cd0ff");
   }
+}
+// ---- Drones con vida ----
+const DRONE_HP = 4, EDRONE_SPEED = 170, EDRONE_LIFE = 9, EDRONE_R = 70, EDRONE_DMG = 25, EDRONE_CD = 7;
+let edrones = [];   // drones de los pilotos rusos
+const droneHit = (d, x, y, extra = 0) => Math.hypot(d.x - x, d.y - 14 - y) < 18 + extra;   // vuela un poco por encima de su sombra
+function droneDown(d) { puff(d.x, d.y - 20, "#555", 14); puff(d.x, d.y - 20, "#ffb347", 8); float(d.x, d.y - 40, "Drone down!", "#ffd27a"); Sfx.die(); }
+// dron de un jugador
+function damageDrone(o, dmg) {
+  const d = o.drone; if (!d) return;
+  d.hp -= dmg; puff(d.x, d.y - 20, "#ffe27a", 4); Sfx.hit();
+  if (d.hp <= 0) { droneDown(d); o.drone = null; }
+}
+function damageEnemyDrone(d, dmg) {
+  if (d.hp <= 0) return;
+  d.hp -= dmg; puff(d.x, d.y - 20, "#ffe27a", 4); Sfx.hit();
+  if (d.hp <= 0) droneDown(d);
+}
+const newDrone = o => ({ x: o.x, y: o.y, vx: 0, vy: 0, t: DRONE_LIFE, age: 0, rot: 0, hp: DRONE_HP });
+// dron recogido (cualquier personaje): se lanza desde el inventario y se detona con la tecla de habilidad
+function useFpv(f, i) {
+  if (!f || state !== "play" && !online || f.dead || f.drone || f.healT > 0 || f.inv[i] !== "fpv" || (typeof CS !== "undefined" && CS.busy(f))) return;
+  f.inv[i] = null; f.drone = newDrone(f); Sfx.swing(); float(f.x, f.y - 45, "Drone away!", "#9cd0ff");
+}
+// ¿la bala ha pasado por el dron en este fotograma? (se mira todo el tramo recorrido: van muy rapido)
+const shotThrough = (d, b, dt) => [0, 0.34, 0.67, 1].some(k => droneHit(d, b.x - b.vx * dt * k, b.y - b.vy * dt * k));
+// balas y golpes contra drones
+function updateDrones(dt) {
+  for (const b of bullets) {
+    if (b.life <= 0) continue;
+    for (const d of edrones) if (b.life > 0 && d.hp > 0 && shotThrough(d, b, dt)) { damageEnemyDrone(d, b.dmg); b.life = 0; }
+    if (isPvp()) for (const f of fighters) if (b.life > 0 && f.drone && f !== b.owner && !isAlly(f, b.owner) && shotThrough(f.drone, b, dt)) { damageDrone(f, b.dmg); b.life = 0; }
+  }
+  for (const b of enemyBullets) if (b.life > 0) for (const f of fighters) if (b.life > 0 && f.drone && shotThrough(f.drone, b, dt)) { damageDrone(f, 2); b.life = 0; }
+  // drones rusos: van a por el jugador vivo mas cercano
+  for (const d of edrones) {
+    if (d.hp <= 0) continue;
+    const pilot = enemies.find(e => e.id === d.owner);
+    if (!pilot) { d.hp = 0; droneDown(d); continue; }   // sin piloto se cae
+    let T = null, bd = 1e9;
+    for (const f of fighters) if (!f.dead) { const v = Math.hypot(f.x - d.x, f.y - d.y); if (v < bd) { bd = v; T = f; } }
+    if (T) {
+      const k = Math.min(1, dt * 3), len = bd || 1;
+      d.vx += ((T.x - d.x) / len * EDRONE_SPEED - d.vx) * k; d.vy += ((T.y - d.y) / len * EDRONE_SPEED - d.vy) * k;
+      d.x += d.vx * dt; d.y += d.vy * dt;
+    }
+    d.t -= dt; d.age += dt; d.rot += dt * 50;
+    if (d.t <= 0 || (T && bd < T.r + 10)) {
+      d.hp = 0;
+      for (const f of fighters) if (!f.dead && Math.hypot(f.x - d.x, f.y - d.y) < EDRONE_R) { f.hp -= EDRONE_DMG; f.hurt = 0.25; Sfx.hurt(); }
+      puff(d.x, d.y, "#ffb347", 30); puff(d.x, d.y, "#ff6a2a", 16); puff(d.x, d.y, "#555", 14); shake = Math.max(shake, 10); Sfx.boom();
+    }
+  }
+  edrones = edrones.filter(d => d.hp > 0);
+}
+// cambiar de personaje en plena partida (tambien online)
+function changeChar(f, id) {
+  if (!f || !CHAR_STATS[id] || id === f.char) return;
+  if (isCS() && !CS.frozen()) { f.nextChar = id; float(f.x, f.y - 45, "Next round: " + CHAR_NAMES[id], "#ffe27a"); return; }
+  if (isBR() && (f.dead || playTime > ZONE_WAIT)) { float(f.x, f.y - 45, "Too late to change", "#ffd27a"); return; }
+  const full = f.hp >= f.maxHp;
+  switchCharacter(id, f); f.nextChar = null;
+  if (full) f.hp = f.maxHp;
 }
 // vuelo del dron de un operador (o) con direccion (dx, dy)
 function opDrone(o, dx, dy, dt) {
@@ -1278,6 +1363,7 @@ function opDrone(o, dx, dy, dt) {
   let boom = d.t <= 0;
   for (const e of enemies) if (Math.hypot(e.x - d.x, e.y - d.y) < e.r + 12) boom = true;   // kamikaze
   if (isPvp()) for (const f of fighters) if (f !== o && !f.dead && !isAlly(f, o) && Math.hypot(f.x - d.x, f.y - d.y) < f.r + 12) boom = true;
+  if (edrones.some(e => Math.hypot(e.x - d.x, e.y - d.y) < 24)) boom = true;
   if (boom) { droneBlast(d.x, d.y, o); o.drone = null; }
 }
 // ---------- Dibujo ----------
@@ -1560,6 +1646,8 @@ function drawDrone(d) {
   ctx.fillStyle = "#e07a2a"; ctx.fillRect(-3, -2, 6, 5);                                   // carga explosiva
   ctx.fillStyle = Math.floor(d.age * 6) % 2 ? "#ff3b3b" : "#400"; ctx.fillRect(-1, -6, 2, 2);   // led
   ctx.restore();
+  if (d.hp < DRONE_HP) { ctx.fillStyle = "#400"; ctx.fillRect(d.x - 14, y - 22, 28, 4); ctx.fillStyle = "#7dff8a"; ctx.fillRect(d.x - 14, y - 22, 28 * Math.max(0, d.hp) / DRONE_HP, 4); }
+  if (d.owner !== undefined) { ctx.strokeStyle = "#ff3b3b"; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(d.x, y, 21, 0, 7); ctx.stroke(); }   // ruso
 }
 
 const PAL_LOPATA = {
@@ -1597,7 +1685,7 @@ function drawEnemy(e) {
   const ang = Math.atan2(T.y - e.y, T.x - e.x);
   const pal = e.type === "tank" ? PAL_TANK : e.type === "runner" ? PAL_RUNNER : PAL_ENEMY;
   // Armas: rifle -> fusil, shotgun -> escopeta, el resto va sin arma
-  const gun = e.type === "rifle" ? 3 : e.type === "shotgun" ? 2 : e.type === "mp5" ? 8 : -1;
+  const gun = e.type === "pilot" ? 7 : e.type === "rifle" ? 3 : e.type === "shotgun" ? 2 : e.type === "mp5" ? 8 : -1;
   drawHuman(e.x, e.y, {
     facing: Math.cos(ang) >= 0 ? 1 : -1, walk: e.walk || 0, moving: e.moving !== false,
     angle: gun < 0 ? (Math.cos(ang) >= 0 ? 0.5 : Math.PI - 0.5) : ang, gun, kind: "enemy", scale: e.type === "tank" ? 1.3 : 1,
@@ -1614,6 +1702,7 @@ const CHAR_NAMES = { sergiy: "Sergiy", lopata: "Maksym", knife: "Ophthalmologist
 // texto de la habilidad especial (dron / medkit) o null si el personaje no tiene
 function abilityLine(o, key, steer) {
   if (o.char === "medic") return ["Medkits: " + invCount(o, "medkit") + " · " + key + " = drop one", invCount(o, "medkit") ? "#fff" : "#ffd27a"];
+  if (o.drone && o.char !== "operator") return ["DRONE LIVE " + Math.ceil(o.drone.t) + "s · " + steer + " steer · " + key + " = detonate", "#9cd0ff"];
   if (o.char === "operator") {
     if (o.drone) return ["DRONE LIVE " + Math.ceil(o.drone.t) + "s · " + steer + " steer · " + key + " = detonate", "#9cd0ff"];
     if (o.drones <= 0) return ["No drones left", "#ffd27a"];
@@ -1782,7 +1871,7 @@ function drawItemIcon(id, cx, cy, s) {
       const k = s / Math.max(medkitImg.naturalWidth, medkitImg.naturalHeight), w = medkitImg.naturalWidth * k, h = medkitImg.naturalHeight * k;
       ctx.drawImage(medkitImg, cx - w / 2, cy - h / 2, w, h);
     } else { ctx.fillStyle = "#e8e8e8"; ctx.fillRect(cx - s / 2, cy - s / 3, s, s * 2 / 3); ctx.fillStyle = "#d33"; ctx.fillRect(cx - 2, cy - 8, 4, 16); ctx.fillRect(cx - 8, cy - 2, 16, 4); }
-  } else if (id === "drone") {
+  } else if (id === "drone" || id === "fpv") {
     ctx.save(); ctx.translate(cx, cy); const k = s / 36;
     ctx.strokeStyle = "#1a1d1a"; ctx.lineWidth = 3 * k;
     ctx.beginPath(); ctx.moveTo(-13 * k, -8 * k); ctx.lineTo(13 * k, 8 * k); ctx.moveTo(13 * k, -8 * k); ctx.lineTo(-13 * k, 8 * k); ctx.stroke();
@@ -1822,6 +1911,7 @@ function drawPickup(p) {
     ctx.save(); ctx.translate(p.x - 12, p.y); ctx.strokeStyle = "#ffe27a66"; ctx.lineWidth = 2; ctx.beginPath(); ctx.ellipse(12, 6, 26, 10, 0, 0, 7); ctx.stroke(); drawGun(GUN_DRAW[p.w]); ctx.restore();
   } else if (p.kind === "ammo") drawAmmoBox(p.w, p.x, p.y - 3, 30);
   else if (FOOD[p.kind]) drawItemIcon(p.kind, p.x, p.y - 2, 26);
+  else if (p.kind === "drone") drawItemIcon("fpv", p.x, p.y - 2, 30);
   else drawItemIcon("medkit", p.x, p.y - 6, 38);
 }
 function drawInventory() {
@@ -1980,7 +2070,7 @@ function drawSettings() {
   drawButton(BACK_BTN);
 }
 function inRect(c) { return mouse.x > c.x && mouse.x < c.x + c.w && mouse.y > c.y && mouse.y < c.y + c.h; }
-const pauseButtons = () => (online || (mission !== "free" && mission !== "creative")) ? BUTTONS.filter(b => b.id !== "change") : BUTTONS;   // online y en misiones no se puede cambiar de personaje
+const pauseButtons = () => BUTTONS;
 function drawButtons() {
   const list = pauseButtons();
   list.forEach((b, i) => { b.y = 190 + i * 66; });
@@ -1998,7 +2088,7 @@ function drawButtons() {
 function switchCharacter(id, f = player) {
   if (id === f.char) return;
   const ratio = f.hp / f.maxHp;
-  f.char = id; if (f === player) selected = id; else selected2 = id;
+  f.char = id; if (f === player) selected = id; else if (f === p2) selected2 = id;
   f.maxHp = CHAR_STATS[id].hp;
   f.hp = Math.max(1, Math.round(f.maxHp * ratio));
   f.speed = CHAR_STATS[id].speed;
@@ -2151,7 +2241,8 @@ function draw() {
   actors.sort((a, b) => a.y - b.y);
   for (const a of actors) a.draw();
   for (const o of fighters) if (o.healT > 0 && !o.dead) drawHealFx(o);
-  for (const o of fighters) if (o.drone && (o === player || fighterShown(o) || !isPvp())) drawDrone(o.drone);
+  for (const o of fighters) if (o.drone && (o === player || !isPvp() || isAlly(o, player) || anyViewerSees(o.drone.x, o.drone.y + 9))) drawDrone(o.drone);
+  for (const d of edrones) if (anyViewerSees(d.x, d.y + 9)) drawDrone(d);
   for (const o of fighters) if (!o.dead && o.swingT > 0 && meleeNow(o)) {
     ctx.strokeStyle = "rgba(255,255,255," + (0.6 * o.swingT / SWING_TIME) + ")"; ctx.lineWidth = 6;
     ctx.beginPath(); ctx.arc(o.x, o.y - 9, meleeNow(o).range - 12, o.angle - meleeNow(o).arc, o.angle + meleeNow(o).arc); ctx.stroke();
@@ -2388,7 +2479,7 @@ canvas.addEventListener("mousedown", ev => {
   }
   if (state === "pausechar") {
     const c = CARDS.find(inRect);
-    if (c) { switchCharacter(c.id, player); state = "play"; lockMouse(); return; }
+    if (c) { if (online) Net.change(c.id); else switchCharacter(c.id, player); state = "play"; lockMouse(); return; }
     const c2 = p2 && CARDS2.find(inRect);
     if (c2) { switchCharacter(c2.id, p2); state = "play"; lockMouse(); }
     return;

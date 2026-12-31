@@ -74,7 +74,7 @@ const TouchUI = (() => {
     if (!p || p.dead) return list;
     list.push({ id: "use", x: 55, y: 355, r: 34, label: "HEAL" });
     if (p.hasGun && !p.fists) list.push({ id: "reload", x: W - 250, y: 510, r: 32, label: "RELOAD" });
-    if (p.char === "operator" || p.char === "medic") list.push({ id: "ability", x: W - 225, y: 330, r: 38, label: p.char === "medic" ? "DROP" : "DRONE" });
+    if (p.drone || p.char === "operator" || p.char === "medic") list.push({ id: "ability", x: W - 225, y: 330, r: 38, label: p.drone ? "BOOM" : p.char === "medic" ? "DROP" : "DRONE" });
     if (p.hasGun && (p.char === "mp5" || MELEE[p.char])) list.push({ id: "swap", x: W - 100, y: 285, r: 30, label: "SWAP" });
     const act = typeof CS !== "undefined" && CS.on() && CS.canAct(p);   // CS2: mantener pulsado para plantar / desactivar
     if (act) list.push({ id: "bomb", x: W - 150, y: 355, r: 42, label: act, ready: true });

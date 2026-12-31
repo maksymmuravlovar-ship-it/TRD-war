@@ -147,6 +147,10 @@ const CS = (() => {
     for (const f of fighters) {
       const side = sideOf(f.team), p = SPAWNS[side][used[side]++ % 4];
       f.x = p[0]; f.y = p[1]; f.col = SIDE_COLORS[side];
+      if (f.nextChar) {   // cambio de personaje pedido en la ronda anterior
+        f.char = f.nextChar; f.nextChar = null; const s = CHAR_STATS[f.char]; f.maxHp = s.hp; f.speed = s.speed; f.weaponIdx = weaponFor(f.char);
+        if (f === player) selected = f.char;
+      }
       f.dead = false; f.hp = f.maxHp; f.hurt = 0; f.drone = null; f.drones = DRONES_TOTAL; f.healT = 0; f.cd = 0; f.lastHitBy = null;
       f.inv = invStart(f.char); resetGun(f); f.reloadT = 0; f.heat = 0; f.shotTimer = 0.3; f.swingT = 0; f.angle = side ? Math.PI : 0;
     }
