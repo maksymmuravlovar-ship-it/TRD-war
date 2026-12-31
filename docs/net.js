@@ -183,7 +183,7 @@ const Net = (() => {
         i: o.id, x: r(o.x), y: r(o.y), a: +o.angle.toFixed(2), hp: Math.ceil(o.hp), mh: o.maxHp, d: o.dead ? 1 : 0, h: o.hurt > 0 ? 1 : 0,
         mv: o.moving ? 1 : 0, sw: o.swingT > 0 ? +o.swingT.toFixed(2) : 0, c: o.char, wi: o.weaponIdx, am: o.ammo, dn: o.drones, fs: o.fists ? 1 : 0, hg: o.hasGun ? 1 : 0, rl: o.reloadT > 0 ? 1 : 0,
         cd: +o.cd.toFixed(1), dr: o.drone ? [r(o.drone.x), r(o.drone.y), +o.drone.t.toFixed(1), +o.drone.age.toFixed(1)] : 0,
-        rt: Math.ceil(o.rt || 0), k: o.kills || 0, de: o.deaths || 0, ht: +(o.healT || 0).toFixed(1), hi: o.healIt || 0, iv: o.inv.map(x => x === "medkit" ? "m" : x === "drone" ? "d" : x === "snickers" ? "s" : x === "apple" ? "a" : isAmmo(x) ? x.slice(4) : "-").join(""),
+        rt: Math.ceil(o.rt || 0), k: o.kills || 0, de: o.deaths || 0, ht: +(o.healT || 0).toFixed(1), hi: o.healIt || 0, iv: o.inv.map(x => x === "medkit" ? "m" : x === "drone" ? "d" : x === "bomb" ? "b" : x === "snickers" ? "s" : x === "apple" ? "a" : isAmmo(x) ? x.slice(4) : "-").join(""),
       })),
       e: enemies.map(e => [e.id, r(e.x), r(e.y), e.type, Math.ceil(e.hp), e.maxHp, e.moving === false ? 0 : 1, e.hit > 0 ? 1 : 0, e.tgt ? e.tgt.id : -1]),
       b: bullets.map(b => [r(b.x), r(b.y), r(b.vx), r(b.vy)]),
@@ -288,7 +288,7 @@ const Net = (() => {
       o.cd = a.cd; o.rt = a.rt; o.kills = a.k; o.deaths = a.de; o.speed = (CHAR_STATS[a.c] || CHAR_STATS.sergiy).speed;
       if (o.char !== a.c) o.char = a.c;
       o.healT = a.ht || 0; o.healIt = a.hi || "medkit";
-      if (a.iv) o.inv = Array.from(a.iv, c => c === "m" ? "medkit" : c === "d" ? "drone" : c === "s" ? "snickers" : c === "a" ? "apple" : c >= "0" && c <= "3" ? "ammo" + c : null);
+      if (a.iv) o.inv = Array.from(a.iv, c => c === "m" ? "medkit" : c === "d" ? "drone" : c === "b" ? "bomb" : c === "s" ? "snickers" : c === "a" ? "apple" : c >= "0" && c <= "3" ? "ammo" + c : null);
       o.drone = a.dr ? { x: a.dr[0], y: a.dr[1], t: a.dr[2], age: a.dr[3], rot: (o.drone ? o.drone.rot : 0) + 20 } : null;
       if (o === player) {
         if (newRound || CS.frozen() || o.dead || wasDead || Math.hypot(a.x - o.x, a.y - o.y) > 250) { o.x = a.x; o.y = a.y; }   // al reaparecer o si hay mucha diferencia, se acepta la posicion del anfitrion

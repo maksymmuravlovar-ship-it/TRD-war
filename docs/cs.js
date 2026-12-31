@@ -39,6 +39,9 @@ const CS = (() => {
     // pasillo de abajo y sala de las columnas
     [456,497,473,810], [456,897,473,962], [870,785,903,870], [830,818,870,962], [785,840,830,962], [740,865,785,962], [700,885,740,962], [640,898,700,962], [590,912,640,962], [550,930,590,962],
     [550,945,806,962], [806,962,903,1083], [872,935,903,962], [456,945,500,962], [456,962,473,1370], [456,1353,822,1370], [806,1083,822,1130], [806,1185,822,1370], [822,1228,1033,1245],
+    // restos de muro: borde izquierdo del foso, esquinas y pilastras
+    [473,503,500,752], [1070,478,1085,503], [1692,590,1708,612], [2000,408,2072,428],
+    [566,962,586,990], [694,962,714,990], [566,1327,586,1353], [694,1327,714,1353], [473,1072,488,1092], [473,1225,488,1245], [791,1072,806,1092], [791,1225,806,1245],
     // valla del campamento terrorista
     [95,345,456,358], [95,345,110,962], [95,950,473,962],
     // tiendas, sacos, cajas y vehiculos (tambien cubren)
@@ -80,6 +83,54 @@ const CS = (() => {
     groundCv = mapImg; medkitImg = getImg(BIOMES.desert.med);
   }
 
+  // ---------- fuera del mapa ----------
+  const CELL = 4;
+  let outCv = null;
+  // lo que se puede alcanzar desde la esquina sin cruzar ninguna pared es "fuera"
+  function outsideGrid() {
+    const gw = Math.ceil(MAP_W / CELL), gh = Math.ceil(MAP_H / CELL), wall = new Uint8Array(gw * gh), out = new Uint8Array(gw * gh);
+    for (const [x0, y0, x1, y1] of WALLS)   // con 4 px de margen para tapar rendijas entre rectangulos
+      for (let j = Math.max(0, Math.floor((y0 - 4) / CELL)); j <= Math.min(gh - 1, Math.floor((y1 + 4) / CELL)); j++)
+        for (let i = Math.max(0, Math.floor((x0 - 4) / CELL)); i <= Math.min(gw - 1, Math.floor((x1 + 4) / CELL)); i++) wall[j * gw + i] = 1;
+    const stack = [0]; out[0] = 1;
+    const go = k => { if (!out[k] && !wall[k]) { out[k] = 1; stack.push(k); } };
+    while (stack.length) {
+      const k = stack.pop(), i = k % gw;
+      if (i) go(k - 1); if (i < gw - 1) go(k + 1); if (k >= gw) go(k - gw); if (k < gw * (gh - 1)) go(k + gw);
+    }
+    // devolver el margen: el gris llega justo hasta la cara exterior de la pared
+    const full = out.slice();
+    for (let k = 0; k < out.length; k++) if (out[k]) { const i = k % gw, j = (k - i) / gw; for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1], [1, -1], [-1, 1]]) if (i + a >= 0 && i + a < gw && j + b >= 0 && j + b < gh) full[(j + b) * gw + i + a] = 1; }
+    return { gw, gh, out: full };
+  }
+  function makeOutside() {
+    const { gw, gh, out } = outsideGrid();
+    const c = document.createElement("canvas"); c.width = gw; c.height = gh;
+    const x = c.getContext("2d");
+    x.fillStyle = "rgba(78,80,86,0.86)";
+    for (let j = 0; j < gh; j++) for (let i = 0; i < gw; i++) if (out[j * gw + i]) { let e = i; while (e + 1 < gw && out[j * gw + e + 1]) e++; x.fillRect(i, j, e - i + 1, 1); i = e; }
+    return c;
+  }
+  function drawOutside() {   // en coordenadas de pantalla
+    if (!on()) return;
+    if (!outCv) outCv = makeOutside();
+    ctx.drawImage(outCv, -Math.round(cam.x), -Math.round(cam.y), outCv.width * CELL, outCv.height * CELL);
+  }
+  // altura desde la que se mira: pegado a una pared los "ojos" quedaban dentro de ella y se veia al otro lado
+  const eyeY = (x, y) => on() && [-12, -9, -6].some(d => pointSolid(x, y + d)) ? y : y - 9;
+
+  // ---------- la bomba ocupa un hueco del inventario de quien la lleva ----------
+  function syncBomb() {
+    for (const f of fighters) {
+      const has = f.inv.indexOf("bomb"), should = st.bomb.state === "carried" && st.bomb.id === f.id && !f.dead;
+      if (should && has < 0) {
+        let i = f.inv.findIndex(x => !x);
+        if (i < 0) i = INV_SIZE - 1;
+        f.inv[i] = "bomb";
+      } else if (!should && has >= 0) f.inv[has] = null;
+    }
+  }
+
   // ---------- rondas (anfitrion) ----------
   function start() {
     buildMap(); daytime = day;
@@ -101,6 +152,7 @@ const CS = (() => {
     }
     const ts = fighters.filter(f => sideOf(f.team) === 0), c = ts[Math.floor(Math.random() * ts.length)];
     st.bomb = c ? { state: "carried", id: c.id, x: c.x, y: c.y } : { state: "none", id: -1, x: 0, y: 0 };
+    syncBomb();
     mouse.down = false;
   }
   function endRound(side, why) {
@@ -126,6 +178,10 @@ const CS = (() => {
   }
   function update(dt) {
     if (!st) return;
+    step(dt);
+    if (st) syncBomb();
+  }
+  function step(dt) {
     // un equipo se quedo sin jugadores: gana el otro
     for (const team of [0, 1]) if (!fighters.some(f => f.team === team)) { winTeam = 1 - team; state = "over"; return; }
     st.t -= dt;
@@ -248,7 +304,7 @@ const CS = (() => {
     if (st.phase === "planted") label("BOMB PLANTED", W / 2, 97, "bold 18px sans-serif", "#ff5a4a");
     if (player.dead) label("YOU ARE OUT · back next round", W / 2, 165, "bold 20px sans-serif", "#ff9c9c");
     // que llevas: la bomba (T) o el kit de desactivar (CT)
-    const has = side === 1 ? kitImg : st.bomb.state === "carried" && st.bomb.id === player.id ? bombImg : null;
+    const has = side === 1 ? kitImg : null;
     if (has && !player.dead && has.complete && has.naturalWidth) {
       const iw = 54, ih = iw * has.naturalHeight / has.naturalWidth, x = W - iw - 14, y = 440;
       ctx.fillStyle = "#000a"; ctx.fillRect(x - 6, y - 6, iw + 12, ih + 12); ctx.drawImage(has, x, y, iw, ih);
@@ -270,5 +326,5 @@ const CS = (() => {
     drawExitBtn();
   }
 
-  return { get day() { return day; }, set day(v) { day = v; }, get st() { return st; }, on, frozen, busy, canAct, start, update, snap, apply, clientStart, stop, round, sideOf, drawFloor, drawBomb, drawHUD, drawOver, SIDE_SHORT, SIDE_COLORS, SITES, SPAWNS, MAP_W, MAP_H, WALLS };
+  return { get day() { return day; }, set day(v) { day = v; }, get st() { return st; }, on, frozen, busy, canAct, start, update, snap, apply, clientStart, stop, round, sideOf, drawOutside, outsideGrid, eyeY, bombImg, syncBomb, drawFloor, drawBomb, drawHUD, drawOver, SIDE_SHORT, SIDE_COLORS, SITES, SPAWNS, MAP_W, MAP_H, WALLS };
 })();

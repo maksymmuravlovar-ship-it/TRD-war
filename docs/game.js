@@ -77,7 +77,7 @@ const INV_THEMES = [
   { name: "Gray", frame: "#c4c4c4", panel: "#8c8c8c", slot: "#6a6a6a", line: "#dcdcdc" },
 ];
 const themeOf = () => INV_THEMES[settings.invTheme] || INV_THEMES[0];
-const ITEM_NAMES = { medkit: "Medkit (+" + MED_HEAL + " HP over " + MED_TIME + "s)", drone: "Kamikaze drone (locked)", snickers: "Snickers (+12 HP)", apple: "Apple (+8 HP)", ammo0: "AK-47 magazine", ammo1: "Pistol magazine", ammo2: "MP5-SD magazine", ammo3: "Shotgun shells" };
+const ITEM_NAMES = { medkit: "Medkit (+" + MED_HEAL + " HP over " + MED_TIME + "s)", drone: "Kamikaze drone (locked)", snickers: "Snickers (+12 HP)", apple: "Apple (+8 HP)", ammo0: "AK-47 magazine", ammo1: "Pistol magazine", ammo2: "MP5-SD magazine", ammo3: "Shotgun shells", bomb: "Bomb (hold the pick-up key on site A or B to plant)" };
 function invNew(char) { const a = new Array(INV_SIZE).fill(null); if (char === "operator") a[0] = "drone"; return a; }
 function invStart(char) {
   const a = invNew(char);
@@ -679,7 +679,7 @@ function viewerSees(v, x, y) {
   if (d > V_RANGE) return false;
   const a = Math.atan2(dy, dx);
   if (d > V_NEAR && Math.abs(angDiff(a, v.angle)) > V_HALF + 0.05) return false;
-  return rayDist(v.x, v.y - 9, a, d) >= d - 2;
+  return rayDist(v.x, isCS() ? CS.eyeY(v.x, v.y) : v.y - 9, a, d) >= d - 2;
 }
 const anyViewerSees = (x, y) => visionViewers().some(v => viewerSees(v, x, y));
 function computeVis() { for (const e of enemies) e.vis = anyViewerSees(e.x, e.y); }
@@ -854,6 +854,7 @@ function shoot(o) {
       x: tipX, y: tipY, vx: Math.cos(a) * w.speed, vy: Math.sin(a) * w.speed,
       dmg: w.dmg, pierce: w.pierce, hit: new Set(), life: w.life || 1.2, color: w.color, owner: o,
     });
+    if (isCS() && segBlocked(o.x, CS.eyeY(o.x, o.y), tipX, tipY)) bullets[bullets.length - 1].life = 0;
   }
   puff(tipX, tipY, "#fff3b0", 2);
   if (w.silent) Sfx.silenced(); else if (w.pellets > 1) Sfx.shotgun(); else Sfx.rifle();
@@ -1763,6 +1764,7 @@ function drawAmmoBox(w, cx, cy, s) {
   ctx.fillText(["AK", "9mm", "MP5", "12GA"][w], cx, cy + 3 * k);
 }
 function drawItemIcon(id, cx, cy, s) {
+  if (id === "bomb") { const im = CS.bombImg, w = s * 0.95, h = w * (im.naturalHeight / (im.naturalWidth || 1) || 0.8); ctx.drawImage(im, cx - w / 2, cy - h / 2, w, h); return; }
   if (isAmmo(id)) drawAmmoBox(+id.slice(4), cx, cy, s);
   else if (id === "snickers") {
     ctx.save(); ctx.translate(cx, cy); ctx.rotate(-0.35);
@@ -2171,7 +2173,7 @@ function draw() {
   ctx.restore();   // vuelve a coordenadas de pantalla para el HUD
   if (state === "play" || state === "pause" || state === "over" || (online && state !== "menu" && state !== "online" && state !== "lobby")) drawFog();
   drawZone();
-  if (typeof CS !== "undefined") CS.drawBomb();
+  if (typeof CS !== "undefined") { CS.drawOutside(); CS.drawBomb(); }
   drawHUD();
   ctx.restore();
   if (state === "play" && !(typeof TouchUI !== "undefined" && TouchUI.on)) drawCrosshair();
@@ -2196,7 +2198,7 @@ function drawFog() {
   fogX.globalCompositeOperation = "destination-out";
   for (const v of visionViewers()) {
     const ox = v.x - cx, oy = v.y - 9 - cy;
-    const pts = visPoly(v.x, v.y - 9, v.angle, V_HALF, V_RANGE, V_NEAR);
+    const pts = visPoly(v.x, isCS() ? CS.eyeY(v.x, v.y) : v.y - 9, v.angle, V_HALF, V_RANGE, V_NEAR);
     const g = fogX.createRadialGradient(ox, oy, V_NEAR * 0.5, ox, oy, V_RANGE);
     g.addColorStop(0, "rgba(0,0,0,1)"); g.addColorStop(0.55, "rgba(0,0,0,1)"); g.addColorStop(0.8, "rgba(0,0,0,0.75)"); g.addColorStop(1, "rgba(0,0,0,0)");   // se desvanece hasta el borde, sin corte duro
     fogX.fillStyle = g; fogX.beginPath();
